@@ -1,6 +1,6 @@
 # 易拓 AI 手机远控
 
-Mac 和 Windows 本地候选版均为 0.14.0，构建号 57。官网 [手机远控](https://www.yituohub.si/remote-control) 当前提供 Mac 0.13.1 和 Windows 0.13.0。手机网页由中继服务提供，安装电脑端不会自动更新线上网页。
+官网 [手机远控](https://www.yituohub.si/remote-control) 已提供 Mac 和 Windows 0.14.0，构建号 57。已配对的手机可用原浏览器打开[手机网页](https://www.yituohub.si/pocket/mobile/)。首次连接请从电脑扫码。
 
 Windows 只提供带桌面快捷方式、开始菜单与卸载入口的安装版，不再分发免安装 EXE 或 ZIP。新安装包内置正式中继地址 `https://www.yituohub.si/pocket/`；手机端使用同源网页，不需要 APK。
 
@@ -46,18 +46,19 @@ npm run package:windows -- --config connector-defaults.json
 
 浏览器测试默认使用本机 Chrome 和隔离的临时账号。它运行本地 HTTPS 中继、电脑连接器及加密通信，用模拟适配器代替真实的 Codex 写入。发布时需同步中继端的 `relay.mjs`、`web-remote.mjs` 及 `mobile/` 静态资源，避免新网页请求旧版接口。
 
-Mac 包内置 Node，连接用户已安装的 Codex。当前构建为 Apple 芯片运行时，要求 macOS 13.5+，使用 ad-hoc 签名，尚未 Apple Developer ID 签名与 Apple 公证。DMG 内含应用、Applications 快捷入口和安装说明；首次打开的系统提示参考 Apple 官方说明 https://support.apple.com/zh-cn/102445 。Windows 0.13.0 使用 NSIS 安装器，目标为 Windows 11 x64，内置经过官方 SHA-256 校验的 Node 24.22.2；使用当前用户权限安装和运行，账号状态保存在本机，卸载保留账号与配对状态。Windows 包暂未代码签名，尚未完成 Windows 实机连接验收。详见 [Windows 使用说明](WINDOWS_QUICK_START.md)。手机页面支持 iPhone 与安卓浏览器，本次不发布新 APK。
+Mac 包内置 Node，连接用户已安装的 Codex。当前构建为 Apple 芯片运行时，要求 macOS 13.5+，使用 ad-hoc 签名，尚未 Apple Developer ID 签名与 Apple 公证。DMG 内含应用、Applications 快捷入口和安装说明；首次打开的系统提示参考 Apple 官方说明 https://support.apple.com/zh-cn/102445 。Windows 0.14.0 使用 NSIS 安装器，目标为 Windows 11 x64，内置经过官方 SHA-256 校验的 Node 24.22.2；使用当前用户权限安装和运行，账号状态保存在本机，卸载保留账号与配对状态。Windows 包暂未代码签名，尚未完成 Windows 实机连接验收。详见 [Windows 使用说明](WINDOWS_QUICK_START.md)。手机页面支持 iPhone 与安卓浏览器，本次不发布新 APK。
 
 Windows 交叉编译使用 Zig 0.14.1 和 NSIS 3；本机默认读取 `.private/toolchains/zig-aarch64-macos-0.14.1/zig`，其他构建环境通过 `POCKET_ZIG` 指定编译器。首次打包自动下载固定版本的 Windows Node，校验后再内置；不会使用开发者个人的 Codex 运行目录。
 
 验收记录保存在 `.private`，不打进安装包。
 
-### 0.14.0 本地候选版
+### 0.14.0 · 2026-12-14
 
 - 通过 258 项 Node 测试。浏览器端到端测试分别使用源码和 Mac 安装包内的程序运行，覆盖配对、取消和重扫、发送图片、问答、权限变化、断线后的回执、切换标签页与历史阅读位置。
 - 390 × 844 视口的同一问答场景中，输入区由 266 像素缩到 108 像素，阅读区由 255 像素增到 407 像素。另测了 320 像素窄屏、键盘占用空间后的短视口、平板、深色和减少动态效果。
 - Mac 镜像校验、只读挂载、应用签名完整性、内置运行环境、隔离启动与退出通过。Windows 安装包解开后 944 个文件的校验值均匹配，用 Mac 上的 Node 检查了包内服务及登录页面。
-- 两端没有使用真实账号或向真实 Codex 会话发消息。本次未做 Windows 和手机真机测试，也未部署线上中继和下载文件。完整记录见 `.private/remote-0140-20261214/`。
+- 官网安装包、手机网页与三台中继已上线。逐台核对两端安装包的大小、SHA-256、分段读取，再从公网点击下载。用临时设备验证注册、鉴权及数据读写，验证完随即清理。
+- 配对和消息流程使用隔离环境。线上用 Chrome 模拟两种手机宽度检查扫码提示与微信引导。未使用真实账号或向真实 Codex 会话发消息，未做 Windows 和手机真机验收。记录见 `.private/remote-0140-20261214/` 和 `.private/publish-0140-20261214/`。
 
 ### 历史版本
 
