@@ -5,6 +5,7 @@ import { X509Certificate, randomUUID } from 'node:crypto';
 import { checkSecret, secret, digest } from './protocol.mjs';
 import { relayRequest } from './companion.mjs';
 import { connectorStateDirectory, windowsConnectionCommand } from './platform.mjs';
+import { relayIdentity } from './tls-trust.mjs';
 
 export function connectorPaths(stateDir = process.env.POCKET_STATE_DIR ?? connectorStateDirectory()) {
   const state = resolve(stateDir);
@@ -21,9 +22,14 @@ export function writePrivate(path, value, { exclusive = false } = {}) {
 export function validateDefaults(defaults) {
   const url = new URL(defaults.relay);
   if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('中继地址无效，请填写不带路径的 HTTPS 地址');
+  const basePath = defaults.basePath || '';
+  if (typeof basePath !== 'string' || (basePath && !/^(\/[A-Za-z0-9_-]+)+$/.test(basePath))) throw new Error('中继路径无效');
+  const endpoint = { relay: url.origin, ...(basePath ? { basePath } : {}) };
+  if (defaults.tlsTrust === 'system') return { ...endpoint, tlsTrust: 'system' };
+  if (defaults.tlsTrust && defaults.tlsTrust !== 'pinned') throw new Error('证书信任方式无效');
   if(typeof defaults.caCert!=='string'||/PRIVATE KEY/.test(defaults.caCert))throw new Error('请使用服务器的公开证书，不能导入私钥');
   let certificate;try{certificate=new X509Certificate(defaults.caCert)}catch{throw new Error('公开证书格式无效，请导入 PEM 格式的 cert.pem')}
-  return { relay: url.origin, caCert: defaults.caCert, pin: certificate.fingerprint256.replaceAll(':', '').toLowerCase() };
+  return { ...endpoint, caCert: defaults.caCert, pin: certificate.fingerprint256.replaceAll(':', '').toLowerCase() };
 }
 export class Enrollment {
   constructor({ paths = connectorPaths(), defaults, request = relayRequest }) {
@@ -53,7 +59,7 @@ export class Enrollment {
         ...(previous ? {replacesHostId:previous.hostId} : {}),
         config: { ...this.defaults, name: String(previous?.name ?? name).trim().slice(0,80) || hostname(), hostId: secret().slice(0,32), desktopToken: secret(), pairCode: secret(), key: secret(), managerToken: secret(), pairExpires: Date.now()+10*60_000, mobileClaim: true }
       };
-      if (pending.config.relay !== this.defaults.relay || pending.config.pin !== this.defaults.pin) throw new Error('连接配置与当前版本不匹配，请联系管理员');
+      if (relayIdentity(pending.config) !== relayIdentity(this.defaults)) throw new Error('连接配置与当前版本不匹配，请联系管理员');
       writePrivate(this.paths.enrollment, pending);
       const config = pending.config;
       const registered = await this.request(config, '/api/desktop/prepare', Object.fromEntries(['hostId','desktopToken','pairCode','name'].map(k=>[k,config[k]])));
@@ -77,7 +83,7 @@ export class Enrollment {
       let pending;
       if (existsSync(this.paths.enrollment)) {
         pending = readJson(this.paths.enrollment);
-        if (pending.completed || (!pending.rejected && pending.inviteHash !== digest(inviteCode)) || pending.config.relay !== this.defaults.relay || pending.config.pin !== this.defaults.pin) throw new Error('存在上次未完成的注册，请使用原邀请码重试；不会覆盖原电脑身份');
+        if (pending.completed || (!pending.rejected && pending.inviteHash !== digest(inviteCode)) || relayIdentity(pending.config) !== relayIdentity(this.defaults)) throw new Error('存在上次未完成的注册，请使用原邀请码重试；不会覆盖原电脑身份');
         if (pending.rejected) { pending.inviteHash = digest(inviteCode); pending.config.name = name.trim(); pending.rejected = false; writePrivate(this.paths.enrollment, pending); }
       } else {
         pending = { inviteHash: digest(inviteCode), config: { ...this.defaults, name: name.trim(), hostId: secret().slice(0, 32), desktopToken: secret(), pairCode: secret(), key: secret(), managerToken: secret(), pairExpires: Date.now() + 10 * 60_000 } };
@@ -108,13 +114,17 @@ export class Enrollment {
       if (existsSync(this.paths.config)) {
         const config = readJson(this.paths.config);
         const status = await this.request(config,'/api/hosts/status',{hostId:config.hostId});
+        if (!status.accountManaged && config.mobileClaim) {
+          await this.request(config, '/api/account/hosts/enroll', Object.fromEntries(['hostId','desktopToken','pairCode','name'].map(k=>[k,config[k]])), token);
+          config.mobileClaim = false; writePrivate(this.paths.config, config);
+        }
         if (!status.accountManaged && user.role === 'admin') await this.request(config,'/api/account/hosts/claim',{hostId:config.hostId,desktopToken:config.desktopToken},token);
         const current=await this.request(this.defaults,'/api/account/me',{},token);
-        if(current.host?.id!==config.hostId)throw new Error('当前账号与已注册的电脑不匹配，请使用原账号登录');
+        if(current.host?.id!==config.hostId&&!current.hosts?.some(host=>host.id===config.hostId))throw new Error('当前账号与已注册的电脑不匹配，请使用原账号登录');
         return {registered:true,name:config.name};
       }
       let pending=existsSync(this.paths.enrollment)?readJson(this.paths.enrollment):null;
-      if(pending?.config&&(pending.config.relay!==this.defaults.relay||pending.config.pin!==this.defaults.pin))throw new Error('上次注册的服务器不同，请联系管理员处理');
+      if(pending?.config&&(relayIdentity(pending.config)!==relayIdentity(this.defaults)))throw new Error('上次注册的服务器不同，请联系管理员处理');
       if(pending?.userId&&pending.userId!==user.id)throw new Error('存在另一个账号未完成的电脑注册，请使用原账号重试');
       if(!pending?.config)pending={config:{...this.defaults,name:name.trim(),hostId:secret().slice(0,32),desktopToken:secret(),pairCode:secret(),key:secret(),managerToken:secret(),pairExpires:Date.now()+10*60_000}};
       pending.userId=user.id;writePrivate(this.paths.enrollment,pending);
@@ -128,6 +138,11 @@ export class Enrollment {
 
 export class ConnectorAccount {
   constructor({paths=connectorPaths(),defaults,request=relayRequest}){this.paths=paths;this.defaults=validateDefaults(defaults);this.request=request}
+  async exchangeYituo(accessToken) {
+    const old = existsSync(this.paths.account) ? readJson(this.paths.account) : { deviceId: secret() };
+    const current = await this.request(this.defaults, '/api/account/yituo/exchange', { accessToken, client: 'desktop', deviceId: old.deviceId }, old.token || null);
+    writePrivate(this.paths.account, { deviceId: old.deviceId, ...current }); return current;
+  }
   async login({username,password}){
     const old=existsSync(this.paths.account)?readJson(this.paths.account):{deviceId:secret()};
     writePrivate(this.paths.account,{deviceId:old.deviceId});

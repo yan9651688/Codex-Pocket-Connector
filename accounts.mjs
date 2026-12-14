@@ -2,6 +2,7 @@ import { randomUUID, randomBytes, scrypt as derive, timingSafeEqual } from 'node
 import { promisify } from 'node:util';
 import { defaultContacts, validateContacts } from './contacts.mjs';
 import { checkSecret, digest, equalHash, secret } from './protocol.mjs';
+import { verifyYituoIdentity } from './yituo-account.mjs';
 
 const scrypt = promisify(derive);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -22,11 +23,14 @@ function password(value) {
 // Password work is asynchronous and bounded: do not block routing or let many
 // concurrent KDFs exhaust the small relay container's memory.
 export class Accounts {
-  constructor(db, { clock = Date.now, administrator, disconnect = () => {}, androidCertificate = '', computerOnline = () => null } = {}) {
+  constructor(db, { clock = Date.now, administrator, disconnect = () => {}, androidCertificate = '', computerOnline = () => null, verifyIdentity = verifyYituoIdentity, clientAddress = req => req.socket.remoteAddress } = {}) {
     this.db = db; this.clock = clock; this.administrator = administrator; this.disconnect = disconnect;
+    this.verifyIdentity = verifyIdentity;
+    this.clientAddress = clientAddress;
     this.computerOnline = computerOnline;
     this.androidCertificate = androidCertificate.toLowerCase().replaceAll(':', ''); this.hashing = 0; this.attempts = new Map();
-    db.exec(`CREATE TABLE IF NOT EXISTS contact_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+    db.exec(`CREATE TABLE IF NOT EXISTS yituo_identities (subject INTEGER PRIMARY KEY, user_id TEXT UNIQUE NOT NULL);
+      CREATE TABLE IF NOT EXISTS contact_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
       password_hash TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL,
@@ -60,7 +64,7 @@ export class Accounts {
   row(id) { return this.db.prepare('SELECT * FROM accounts WHERE id=?').get(id); }
   state(row) { return !row ? 'revoked' : row.status === 'active' && row.expires_at != null && row.expires_at <= this.clock() ? 'expired' : row.status; }
   public(row) {
-    return { id: row.id, username: row.username, displayName: row.display_name, role: row.role, status: row.status, accessState: this.state(row), expiresAt: row.expires_at, reason: row.reason, rejectionReason: row.rejection_reason, createdAt: row.created_at, updatedAt: row.updated_at, maxComputers: row.max_hosts };
+    return { id: row.id, username: row.username, displayName: row.display_name, role: row.role, status: row.status, accessState: this.state(row), expiresAt: row.expires_at, reason: row.reason, rejectionReason: row.rejection_reason, createdAt: row.created_at, updatedAt: row.updated_at, maxComputers: row.max_hosts, ...(this.db.prepare('SELECT subject FROM yituo_identities WHERE user_id=?').get(row.id) ? { identityProvider: 'yituo' } : {}) };
   }
   event(userId, actorId, type, severity, summary, details = {}) {
     const id = randomUUID(); this.db.prepare('INSERT INTO account_events VALUES(?,?,?,?,?,?,?,?,NULL)').run(id, userId, actorId, type, severity, summary, JSON.stringify(details), this.clock()); return id;
@@ -76,7 +80,7 @@ export class Accounts {
     } finally { this.hashing--; }
   }
   loginLimit(req, name) {
-    const now = this.clock(), key = `${req.socket.remoteAddress}|${name}`;
+    const now = this.clock(), key = `${this.clientAddress(req)}|${name}`;
     const r = this.attempts.get(key); const current = r && r.until > now ? r : { count: 0, until: now + 60_000 };
     this.attempts.set(key, current); if (++current.count > 8) throw fail(429, '尝试过于频繁，请一分钟后重试');
     if (this.attempts.size > 4096) for (const [key, value] of this.attempts) if (value.until <= now) this.attempts.delete(key);
@@ -153,6 +157,44 @@ export class Accounts {
   }
   days(value = 30) { if (!Number.isInteger(value) || value < 1 || value > 3650) throw fail(400, '有效期需要 1–3650 天'); return value * 86400_000; }
   async handle(req, path, body) {
+    if (path === '/api/account/yituo/exchange') {
+      if (!['android', 'desktop'].includes(body.client) || !checkSecret(body.deviceId)) throw fail(400, '设备信息无效');
+      this.loginLimit(req, `yituo:${digest(String(body.accessToken)).slice(0, 16)}`);
+      // Only the fixed upstream /self endpoint chooses the subject. Never trust
+      // a client-supplied user id, display role, API key or decoded JWT claims.
+      const identity = await this.verifyIdentity(body.accessToken);
+      if (!Number.isSafeInteger(identity.id) || identity.id <= 0) throw fail(401, '易拓身份无效');
+      const now = this.clock(), expiresAt = now + 10 * 60_000, deviceHash = digest(body.deviceId);
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const mapped = this.db.prepare('SELECT user_id FROM yituo_identities WHERE subject=?').get(identity.id);
+        const id = mapped?.user_id || randomUUID();
+        if (!mapped) {
+          this.db.prepare("INSERT INTO accounts(id,username,display_name,password_hash,role,status,reason,expires_at,created_at,updated_at) VALUES(?,?,?,'','user','active','易拓账号登录',?,?,?)").run(id, `@yituo:${identity.id}`, identity.displayName, expiresAt, now, now);
+          this.db.prepare('INSERT INTO yituo_identities VALUES(?,?)').run(identity.id, id);
+        }
+        const user = this.row(id);
+        if (!user || user.status !== 'active') throw fail(403, '此账号的手机连接权限已停用');
+        if (body.client === 'android') {
+          const phone = this.db.prepare('SELECT device_hash FROM account_phones WHERE user_id=?').get(id);
+          if (phone && !equalHash(phone.device_hash, deviceHash)) throw fail(409, '账号已绑定另一部手机，请先移除旧设备');
+          this.db.prepare('INSERT OR IGNORE INTO account_phones VALUES(?,?,?)').run(id, deviceHash, String(body.deviceName || 'Android').slice(0,80));
+        }
+        this.db.prepare('UPDATE accounts SET display_name=?,expires_at=?,updated_at=? WHERE id=?').run(identity.displayName, expiresAt, now, id);
+        const previous = req.headers.authorization?.replace(/^Bearer /, '');
+        const current = checkSecret(previous) && this.db.prepare('SELECT * FROM account_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?').get(digest(previous), now);
+        let token;
+        if (current && current.user_id === id && current.client === body.client && equalHash(current.device_hash, deviceHash)) {
+          token = previous;
+          this.db.prepare('UPDATE account_sessions SET expires_at=? WHERE token_hash=?').run(expiresAt, digest(token));
+        } else {
+          token = secret();
+          this.db.prepare('UPDATE account_sessions SET revoked_at=? WHERE user_id=? AND client=? AND device_hash=? AND revoked_at IS NULL').run(now, id, body.client, deviceHash);
+          this.db.prepare('INSERT INTO account_sessions VALUES(?,?,?,?,?,?,NULL)').run(digest(token), id, body.client, deviceHash, now, expiresAt);
+        }
+        this.db.exec('COMMIT'); return { token, expiresAt, user: this.public(this.row(id)) };
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    }
     if (path === '/api/account/contacts') return { contacts: JSON.parse(this.db.prepare('SELECT value FROM contact_settings WHERE id=1').get()?.value ?? JSON.stringify(defaultContacts)) };
     if (path === '/api/admin/bootstrap') {
       this.administrator(req);
@@ -167,7 +209,7 @@ export class Accounts {
       const name = username(body.username); this.loginLimit(req, name);
       const pass = password(body.password), user = this.db.prepare('SELECT * FROM accounts WHERE username=?').get(name);
       const dummy = 'scrypt1$00000000000000000000000000000000$' + '0'.repeat(64);
-      if (!await this.hash(pass, user?.password_hash ?? dummy) || !user || !this.row(user.id)) throw fail(401, '账号或密码不正确');
+      if (!await this.hash(pass, user?.password_hash || dummy) || !user || !user.password_hash || !this.row(user.id)) throw fail(401, '账号或密码不正确');
       if (!['android', 'desktop'].includes(body.client) || !checkSecret(body.deviceId)) throw fail(400, '设备信息无效');
       const deviceHash = digest(body.deviceId);
       if (body.client === 'android' && this.state(user) === 'active') {
@@ -200,7 +242,9 @@ export class Accounts {
       this.event(user.id, user.id, 'application', 'info', '用户重新提交了使用申请'); return { user: this.public(this.row(user.id)) };
     }
     if (path === '/api/account/password') {
-      const { user, session } = this.session(req); if (!await this.hash(password(body.currentPassword), user.password_hash)) throw fail(401, '原密码不正确');
+      const { user, session } = this.session(req);
+      if (!user.password_hash) throw fail(400, '请在易拓账号设置中修改密码');
+      if (!await this.hash(password(body.currentPassword), user.password_hash)) throw fail(401, '原密码不正确');
       const next = await this.hash(password(body.password));
       this.db.prepare('UPDATE accounts SET password_hash=?,updated_at=? WHERE id=?').run(next, this.clock(), user.id);
       this.db.prepare('UPDATE account_sessions SET revoked_at=? WHERE user_id=? AND token_hash<>?').run(this.clock(), user.id, session.token_hash);

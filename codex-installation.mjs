@@ -63,7 +63,7 @@ export class CodexInstallation {
   async pick() {
     let result;
     if(this.platform==='win32') {
-      const script="Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select Codex installation folder'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq 'OK'){[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false);[Console]::Write($d.SelectedPath)}";
+      const script="Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='选择 Codex 安装目录'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq 'OK'){[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false);[Console]::Write($d.SelectedPath)}";
       result=await this.run('powershell.exe',['-STA','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{timeout:120000,maxBuffer:16384,windowsHide:true});
     } else if(this.platform==='darwin') {
       try {result=await this.run('/usr/bin/osascript',['-e','POSIX path of (choose folder with prompt "选择 Codex.app 所在的目录，或 Codex.app 安装目录")'],{timeout:120000,maxBuffer:16384});} catch(e) {if(e.stderr?.includes('(-128)'))return {cancelled:true};throw e;}

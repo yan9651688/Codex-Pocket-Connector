@@ -7,7 +7,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { Enrollment, readJson, connectionCommand, diagnose } from '../connector-core.mjs';
+import { Enrollment, readJson, writePrivate, connectionCommand, diagnose } from '../connector-core.mjs';
 import { startConnector } from '../connector.mjs';
 import { relayRequest } from '../companion.mjs';
 import { secret, digest, CipherChannel } from '../protocol.mjs';
@@ -104,4 +104,37 @@ test('only the requesting phone can cancel a pending pair; a paired phone cannot
   assert.equal((await f.call('/api/pair/cancel',body)).cancelled,true);await assert.rejects(f.call('/api/pair/status',body),/撤销/);
   await f.call('/api/pair',{...body,pairCode:config.pairCode});await f.call('/api/pair/decision',{hostId:config.hostId,fingerprint:digest(mobile).slice(0,12),accept:true},config.desktopToken);
   await assert.rejects(f.call('/api/pair/cancel',body),/结束/);assert.equal((await f.call('/api/pair/status',body)).state,'approved');
+});
+
+test('browser pairing accepts the configured relay base path and rejects foreign destinations', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const { paths, config } = await f.enroll('browser-pairing');
+  let webLink;
+  const manager = http.createServer((req, res) => {
+    assert.equal(req.url, '/api/pairing');
+    assert.equal(req.headers.authorization, `Bearer ${config.managerToken}`);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ webLink }));
+  });
+  await new Promise(resolve => manager.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => manager.close(resolve)));
+  for (const basePath of ['', '/pocket']) {
+    const defaults = { ...f.defaults, basePath };
+    writePrivate(paths.config, { ...config, basePath });
+    const opened = [];
+    const app = await startConnector({ paths, defaults, port: 0, managerPort: manager.address().port, open: url => opened.push(url) });
+    try {
+      const request = () => fetch(`http://127.0.0.1:${app.server.address().port}/api/mobile/open`, {
+        method: 'POST', headers: { Authorization: `Bearer ${app.token}`, 'Content-Type': 'application/json' }, body: '{}',
+      });
+      webLink = `${defaults.relay}${basePath}/mobile/#pairing-secret`;
+      assert.equal((await request()).status, 200);
+      assert.deepEqual(opened, [webLink]);
+      for (const invalid of ['https://foreign.example/mobile/', `${defaults.relay}/other/mobile/`, `${defaults.relay}${basePath}/mobile/extra`]) {
+        webLink = invalid;
+        assert.equal((await request()).status, 400);
+        assert.equal(opened.length, 1, 'invalid destinations must never launch a browser');
+      }
+    } finally { await app.close(); }
+  }
 });

@@ -1,6 +1,6 @@
 {
   "name": "codex-pocket",
-  "version": "0.9.16",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,8 @@
     "package:windows": "node scripts/build-windows-connector.mjs",
     "package:android": "node scripts/collect-android.mjs",
     "relay": "node relay.mjs",
-    "companion": "node companion.mjs"
+    "companion": "node companion.mjs",
+    "test:remote": "node --test test/ui/remote.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",
@@ -20,6 +21,9 @@
     "qrcode": "1.5.4",
     "ws": "8.22.0"
   },
-  "pocketVersion": "0.9.16",
-  "pocketBuild": 48
+  "pocketVersion": "0.14.0",
+  "pocketBuild": 57,
+  "devDependencies": {
+    "playwright-core": "1.65.2"
+  }
 }

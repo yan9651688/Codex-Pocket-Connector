@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>易拓 AI · 手机远控</title>
+    <link rel="icon" href="/assets/logo.png" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7fb;
+        --card: white;
+        --ink: #181f32;
+        --muted: #58647d;
+        --line: #e3e7f0;
+        --link: #2853d4;
+        --soft: #edf2ff;
+        --green: #087953;
+        --bad: #b8362c;
+        font:
+          15px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      header,
+      .row,
+      .identity,
+      .status,
+      .actions,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      footer,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        padding: 16px clamp(22px, 4vw, 64px);
+        background: var(--card);
+        border-bottom: 1px solid var(--line);
+      }
+      .identity {
+        min-width: 0;
+        gap: 10px;
+      }
+      .identity strong {
+        font-size: 17px;
+        letter-spacing: 0.1px;
+      }
+      .identity span {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #account-name {
+        max-width: 32vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      main {
+        max-width: 690px;
+        width: calc(100% - 44px);
+        margin: auto;
+        padding: 24px 0 48px;
+      }
+      .card,
+      details[open] {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 23px;
+        padding: 28px 32px;
+        box-shadow: 0 8px 34px #20335a08;
+      }
+      #login-card {
+        max-width: 410px;
+        margin: auto;
+        padding: 32px;
+      }
+      #login-card h1 {
+        margin-bottom: 20px;
+      }
+      body:has(#login-card:not([hidden])) footer {
+        max-width: 410px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      p {
+        color: var(--muted);
+        font-size: 14px;
+        margin-top: 5px;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        padding: 10px 18px;
+        min-height: 42px;
+      }
+      button,
+      summary {
+        cursor: pointer;
+        font-weight: 550;
+      }
+      button {
+        transition:
+          background-color 0.16s ease,
+          transform 0.16s ease,
+          opacity 0.16s ease;
+      }
+      button:hover {
+        background: var(--soft);
+      }
+      button:active:enabled {
+        transform: scale(0.975);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button.primary {
+        color: white;
+        background: #315be7;
+        border-color: transparent;
+      }
+      button.primary:enabled:hover {
+        background: #214bcf;
+      }
+      button.link {
+        border: 0;
+        color: var(--link);
+        font-size: 14px;
+        padding: 7px 10px;
+      }
+      button.muted {
+        color: var(--muted);
+      }
+      button.wide,
+      input {
+        display: block;
+        width: 100%;
+      }
+      input {
+        font-weight: 400;
+        margin-top: 6px;
+        min-width: 0;
+        padding-inline: 14px;
+      }
+      label {
+        display: block;
+        font-weight: 550;
+        font-size: 14px;
+        margin: 16px 0;
+      }
+      :focus-visible {
+        outline: 3px solid var(--link);
+        outline-offset: 3px;
+      }
+      .actions {
+        flex-wrap: wrap;
+        margin-top: 22px;
+      }
+      #login {
+        margin-top: 24px;
+      }
+      #back {
+        margin-top: 6px;
+      }
+      #connect-card .row {
+        padding-bottom: 21px;
+        border-bottom: 1px solid var(--line);
+      }
+      .device {
+        min-width: 0;
+      }
+      .device-symbol {
+        display: grid;
+        place-items: center;
+        align-self: center;
+        flex: none;
+        border-radius: 14px;
+        width: 48px;
+        height: 48px;
+        color: var(--link);
+        background: var(--soft);
+      }
+      #computer-name,
+      #profile-model {
+        max-width: 340px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #profile-model {
+        font-size: 13px;
+        margin-top: 0;
+      }
+      .status {
+        flex-shrink: 0;
+        gap: 7px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .status i {
+        display: inline-block;
+        background: currentColor;
+        border-radius: 50%;
+        width: 8px;
+        height: 8px;
+      }
+      .status.online {
+        color: var(--green);
+      }
+      .panel {
+        padding: 36px 0 12px;
+        animation: enter 0.21s ease-out;
+      }
+      #scan {
+        display: flex;
+        align-items: center;
+        justify-content: space-around;
+        gap: 18px;
+        padding-top: 24px;
+      }
+      #qr {
+        display: block;
+        width: 222px;
+        height: 222px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: white;
+        padding: 6px;
+      }
+      #qr-expiry {
+        font-size: 13px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      #scan .actions {
+        gap: 6px;
+      }
+      #pair-request p,
+      #paired p {
+        margin-top: 8px;
+      }
+      #pair-name {
+        color: var(--link);
+        overflow-wrap: anywhere;
+        font-weight: 600;
+      }
+      #match-code {
+        display: block;
+        font-size: 30px;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.14em;
+        margin: 12px 0;
+      }
+      #pair-request button {
+        min-width: 120px;
+      }
+      #copy-link-status {
+        max-width: 290px;
+        font-size: 13px;
+        color: var(--green);
+      }
+      #pair-link {
+        font-size: 13px;
+      }
+      #controls {
+        border-top: 1px solid var(--line);
+        margin-top: 20px;
+        display: flex;
+        justify-content: space-between;
+        padding-top: 14px;
+      }
+      #controls button {
+        background: transparent;
+      }
+      #controls button:hover {
+        background: var(--soft);
+      }
+      #disconnect {
+        margin-left: auto;
+      }
+      #renew.primary {
+        background: #315be7;
+      }
+      #error {
+        color: var(--bad);
+        background: var(--card);
+        padding: 14px 20px;
+        margin-bottom: 14px;
+        border: 1px solid var(--bad);
+        border-radius: 14px;
+      }
+      footer {
+        margin: 13px auto 0;
+        padding: 0 4px;
+        color: var(--muted);
+        align-items: baseline;
+        font-size: 13px;
+      }
+      details {
+        flex: 1;
+      }
+      summary {
+        padding: 8px;
+        width: max-content;
+      }
+      details[open] {
+        padding: 12px 19px 20px;
+        border-radius: 16px;
+      }
+      details[open] summary {
+        padding-left: 0;
+      }
+      details .actions {
+        margin-top: 12px;
+      }
+      @keyframes enter {
+        from {
+          transform: translateY(4px);
+          opacity: 0.4;
+        }
+      }
+      @media (max-width: 720px) {
+        .card {
+          padding: 22px 24px;
+        }
+        #computer-name,
+        #profile-model {
+          max-width: 42vw;
+        }
+      }
+      @media (max-width: 600px) {
+        #scan {
+          flex-direction: column;
+        }
+        #scan h1 {
+          font-size: 20px;
+        }
+        .identity strong + span {
+          display: none;
+        }
+        .device-symbol {
+          display: none;
+        }
+        .card {
+          padding: 18px;
+        }
+        #pair-request button {
+          min-width: 0;
+          flex: 1;
+        }
+        header {
+          padding: 10px 15px;
+        }
+        footer:has(details[open]) #version {
+          display: none;
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131419;
+          --card: #1c1e25;
+          --line: #353943;
+          --muted: #adb5c6;
+          --ink: #f2f4ff;
+          --soft: #273450;
+          --link: #97b3ff;
+          --green: #6bddb5;
+          --bad: #ff9d97;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="identity">
+        <img src="/assets/logo.png" width="32" height="32" alt="" /><strong>易拓 AI</strong
+        ><span>手机远控</span>
+      </div>
+      <div class="identity">
+        <span id="account-name"></span><button class="link muted" id="logout" hidden>退出登录</button>
+      </div>
+    </header>
+    <main>
+      <p id="error" role="alert" hidden></p>
+      <section id="login-card" class="card" hidden>
+        <h1 id="login-title">登录易拓 AI</h1>
+        <form id="login-form">
+          <div id="credentials">
+            <label>账号<input id="username" autocomplete="username" required /></label>
+            <label>密码<input id="password" type="password" autocomplete="current-password" required /></label>
+          </div>
+          <div id="verification" hidden>
+            <label
+              >验证器验证码<input id="code" inputmode="numeric" autocomplete="one-time-code" disabled
+            /></label>
+          </div>
+          <button class="wide primary" id="login">登录并开启</button
+          ><button class="wide link" type="button" id="back" hidden>返回登录</button>
+        </form>
+      </section>
+      <section id="connect-card" class="card" hidden>
+        <div class="row">
+          <div class="identity device">
+            <div class="device-symbol">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <rect x="2" y="3" width="20" height="14" rx="2.5" />
+                <path d="M12 17v4m-5 0h10" />
+              </svg>
+            </div>
+            <div>
+              <h2 id="computer-name">这台电脑</h2>
+              <p id="profile-model">Codex</p>
+            </div>
+          </div>
+          <span class="status" id="status" role="status"><i></i><span id="status-text">正在检测</span></span>
+        </div>
+        <div id="idle" class="panel">
+          <h1>手机远控</h1>
+          <p id="connection-hint"></p>
+          <div class="actions"><button class="primary" id="connect">开启手机远控</button></div>
+        </div>
+        <div id="pairing" hidden>
+          <div id="scan" class="panel" hidden>
+            <div>
+              <img id="qr" width="222" height="222" alt="手机配对二维码" />
+              <p id="qr-expiry"></p>
+            </div>
+            <div>
+              <h1>扫码连接</h1>
+              <p>用手机相机扫码，再在电脑上确认。</p>
+              <div class="actions">
+                <button id="copy-link">复制链接</button
+                ><button class="link" id="open-mobile">浏览器测试</button>
+              </div>
+              <div id="pair-link-box" hidden>
+                <input id="pair-link" aria-label="配对链接，请勿转发" readonly hidden />
+                <p id="copy-link-status" role="status"></p>
+              </div>
+            </div>
+          </div>
+          <div id="pair-request" class="panel" hidden>
+            <h1>允许连接？</h1>
+            <p id="pair-name"></p>
+            <strong id="match-code"></strong>
+            <p>核对手机数字。允许后手机可操作本机 Codex。</p>
+            <div class="actions">
+              <button class="primary" id="approve">允许连接</button><button id="reject">拒绝</button>
+            </div>
+          </div>
+          <div id="paired" class="panel" hidden>
+            <h1 id="phone-status"></h1>
+            <p id="phone-hint"></p>
+          </div>
+          <div id="qr-state" class="panel" hidden>
+            <h1 id="qr-title"></h1>
+            <p id="qr-hint"></p>
+          </div>
+        </div>
+        <div id="controls" hidden>
+          <button class="link" id="renew" hidden>刷新二维码</button
+          ><button class="link muted" id="disconnect">关闭远控</button>
+        </div>
+      </section>
+      <footer>
+        <details id="advanced">
+          <summary>连接设置</summary>
+          <p>保持 Codex 打开，关闭此窗口后远控仍可用。</p>
+          <label>Codex 安装目录<input id="codex-path" placeholder="自动识别" autocomplete="off" /></label>
+          <p id="detected-path"></p>
+          <div class="actions">
+            <button id="pick-path">选择目录</button><button id="save-path" class="link">保存位置</button>
+          </div>
+        </details>
+        <span id="version"></span>
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const token = location.hash.slice(1);
+      history.replaceState(null, '', location.pathname);
+      let state = {},
+        loggedIn = false,
+        verification = false,
+        busy = false,
+        epoch = 0,
+        reading = false,
+        pairing = null,
+        pairError = false,
+        pollError = false;
+      async function api(path, body) {
+        const response = await fetch(path, {
+          method: body ? 'POST' : 'GET',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error || '连接失败，请重试');
+        return result;
+      }
+      function error(text = '') {
+        $('error').hidden = !text;
+        $('error').textContent = text;
+      }
+      function lock() {
+        for (const button of document.querySelectorAll('button')) button.disabled = busy;
+        $('connect').disabled = busy || state.connecting;
+        $('disconnect').disabled = busy || (state.connecting && !state.serviceRunning);
+        $('copy-link').disabled = $('open-mobile').disabled =
+          busy || !pairing?.webLink || !(pairing.expiresAt > Date.now());
+      }
+      function resetPairing() {
+        pairing = null;
+        pairError = false;
+        $('qr').removeAttribute('src');
+        $('pair-link-box').hidden = $('pair-link').hidden = true;
+        $('pair-link').value = $('copy-link-status').textContent = '';
+      }
+      function renderPairing() {
+        const active = loggedIn && state.connected,
+          request = active && state.pairRequest?.fingerprint;
+        const paired = active && (state.mobileOnline || pairing?.mobilePaired);
+        const left = Math.ceil(((pairing?.expiresAt || 0) - Date.now()) / 1000);
+        const scanning = active && !request && !paired && left > 0 && pairing?.webLink;
+        $('pairing').hidden = !active;
+        $('scan').hidden = !scanning;
+        $('paired').hidden = !paired || !!request;
+        $('pair-request').hidden = !request;
+        $('qr-state').hidden = !active || !!request || paired || !!scanning;
+        $('renew').hidden = !active || !!request || (!paired && !pairing && !pairError);
+        $('renew').textContent = paired ? '更换手机' : pairError ? '重试连接' : '刷新二维码';
+        if (request) {
+          $('pair-name').textContent = state.pairRequest.name || '新设备';
+          $('match-code').textContent = String(parseInt(request.slice(0, 8), 16) % 1000000).padStart(6, '0');
+        } else if (paired) {
+          $('phone-status').textContent = state.mobileOnline ? '手机已连接' : '手机已配对';
+          $('phone-hint').textContent = state.mobileOnline
+            ? '可在手机上继续对话。'
+            : '用手机原来的浏览器打开远控页。';
+        } else if (scanning) {
+          $('qr-expiry').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后过期`;
+        } else {
+          $('qr-title').textContent = pairError ? '连接中断' : pairing ? '二维码过期' : '正在准备…';
+          $('qr-hint').textContent = pairError ? '请检查网络后重试。' : pairing ? '刷新后用手机重新扫码。' : '';
+          if (pairing) {
+            $('qr').removeAttribute('src');
+            $('pair-link').value = '';
+            $('pair-link-box').hidden = true;
+          }
+        }
+        lock();
+      }
+      function render() {
+        $('version').textContent = 'v' + state.version;
+        $('computer-name').textContent = $('computer-name').title = state.name;
+        $('connect-card').hidden = !loggedIn;
+        $('login-card').hidden = loggedIn;
+        $('logout').hidden = !loggedIn;
+        $('idle').hidden = !!state.connected;
+        $('controls').hidden = !state.serviceRunning;
+        $('connect').textContent = state.connecting
+          ? '正在连接…'
+          : state.serviceRunning
+            ? '重新连接'
+            : '开启手机远控';
+        $('status').classList.toggle('online', state.connected);
+        $('status-text').textContent = state.connected
+          ? '远控已开启'
+          : state.connecting
+            ? '正在连接'
+            : '未连接';
+        $('connection-hint').textContent = state.error || '保持电脑联网并打开 Codex。';
+        $('detected-path').textContent = state.installation?.detected
+          ? '已找到 Codex'
+          : '未找到 Codex，请选择安装目录';
+        if (!state.connected || !loggedIn || state.pairRequest || state.mobileOnline) resetPairing();
+        if (state.mobileOnline) pairing = { mobilePaired: true };
+        renderPairing();
+      }
+      async function refresh() {
+        if (reading || busy) return;
+        const id = epoch;
+        reading = true;
+        try {
+          const result = await api('/api/state');
+          if (id !== epoch) return;
+          if (pollError) {
+            error();
+            pollError = false;
+          }
+          const newRequest =
+            result.pairRequest?.fingerprint &&
+            result.pairRequest.fingerprint !== state.pairRequest?.fingerprint;
+          state = result;
+          render();
+          if (newRequest) {
+            $('advanced').open = false;
+            $('pair-request').scrollIntoView({ block: 'nearest' });
+          }
+          if (!loggedIn || !state.connected || state.pairRequest || pairing || pairError) return;
+          try {
+            const data = await api('/api/pairing');
+            if (id !== epoch) return;
+            pairing = data;
+            if (data.webQr && data.expiresAt > Date.now()) $('qr').src = data.webQr;
+          } catch {
+            if (id === epoch) pairError = true;
+          }
+          if (id === epoch) renderPairing();
+        } catch {
+          if (id !== epoch) return;
+          pollError = true;
+          error('电脑连接中断，正在重试');
+          resetPairing();
+          state = { ...state, connected: false, pairRequest: null, mobileOnline: false };
+          renderPairing();
+          $('status-text').textContent = '正在重连';
+          $('status').classList.remove('online');
+        } finally {
+          if (id === epoch) reading = false;
+        }
+      }
+      async function run(action) {
+        if (busy) return;
+        busy = true;
+        epoch++;
+        reading = false;
+        pollError = false;
+        error();
+        lock();
+        try {
+          await action();
+        } catch (e) {
+          error(e.message || '操作失败，请重试');
+        } finally {
+          busy = false;
+          lock();
+          await refresh();
+        }
+      }
+      async function connect() {
+        if (state.mode !== 'cloud') await api('/api/mode', { mode: 'cloud' });
+        await api('/api/connect', {});
+      }
+      function account(result) {
+        loggedIn = !!result.loggedIn;
+        $('account-name').textContent = loggedIn
+          ? result.user?.displayName || result.user?.username || '易拓账号'
+          : '';
+      }
+      function verify(active) {
+        verification = active;
+        $('credentials').hidden = $('username').disabled = $('password').disabled = active;
+        $('verification').hidden = $('back').hidden = $('code').disabled = !active;
+        $('code').required = active;
+        $('code').value = '';
+        $('login-title').textContent = active ? '验证身份' : '登录易拓 AI';
+        $('login').textContent = active ? '验证并开启' : '登录并开启';
+      }
+      $('back').onclick = () => {
+        verify(false);
+        error();
+        $('password').focus();
+      };
+      $('login-form').onsubmit = (e) => {
+        e.preventDefault();
+        run(async () => {
+          const body = verification
+            ? { code: $('code').value.trim() }
+            : { username: $('username').value.trim(), password: $('password').value };
+          const result = await api('/api/yituo/login', body);
+          $('password').value = '';
+          if (result.requiresVerification) {
+            verify(true);
+            $('code').focus();
+            return;
+          }
+          account(result);
+          verify(false);
+          render();
+          $('connect').textContent = '正在连接…';
+          await connect();
+        });
+      };
+      $('connect').onclick = () =>
+        run(async () => {
+          $('connect').textContent = '正在连接…';
+          await connect();
+        });
+      $('disconnect').onclick = () =>
+        run(async () => {
+          await api('/api/disconnect', {});
+          resetPairing();
+        });
+      function decide(accept) {
+        const fingerprint = state.pairRequest?.fingerprint;
+        if (!fingerprint || !state.connected) return;
+        run(async () => {
+          await api('/api/pair/decision', { fingerprint, accept });
+          resetPairing();
+          if (accept) pairing = { mobilePaired: true };
+          state.pairRequest = null;
+          renderPairing();
+        });
+      }
+      $('approve').onclick = () => decide(true);
+      $('reject').onclick = () => decide(false);
+      $('renew').onclick = () =>
+        run(async () => {
+          if (pairError) {
+            resetPairing();
+            return;
+          }
+          if (pairing?.mobilePaired || state.mobileOnline) {
+            if (!confirm('更换后，原手机将失去远控权限。要重新连接，需再次扫码并确认。继续更换？')) return;
+          } else if (pairing?.expiresAt > Date.now() && !confirm('刷新后，旧二维码和链接将失效。继续刷新？'))
+            return;
+          await api('/api/pair/renew', {});
+          resetPairing();
+        });
+      $('open-mobile').onclick = () => run(() => api('/api/mobile/open', {}));
+      $('copy-link').onclick = async () => {
+        const source = pairing;
+        if (!source?.webLink || source.expiresAt <= Date.now()) return renderPairing();
+        $('pair-link-box').hidden = false;
+        try {
+          await navigator.clipboard.writeText(source.webLink);
+          if (source === pairing) $('copy-link-status').textContent = '已复制，请勿转发给他人。';
+        } catch {
+          if (source !== pairing) return;
+          $('pair-link').value = source.webLink;
+          $('pair-link').hidden = false;
+          $('pair-link').select();
+          $('copy-link-status').textContent = '链接已选中，请手动复制。';
+        }
+      };
+      $('logout').onclick = () =>
+        run(async () => {
+          if (state.serviceRunning && !confirm('退出将关闭这台电脑的远控。继续退出？')) return;
+          await api('/api/yituo/logout', {});
+          account({});
+          verify(false);
+          resetPairing();
+          $('username').value = '';
+        });
+      $('pick-path').onclick = () =>
+        run(async () => {
+          const v = await api('/api/codex/pick', {});
+          if (v.selectedPath) $('codex-path').value = v.selectedPath;
+        });
+      $('save-path').onclick = () =>
+        run(async () => {
+          if (state.serviceRunning && !confirm('更改安装位置会关闭远控。继续保存？')) return;
+          await api('/api/codex/installation', { selectedPath: $('codex-path').value });
+          $('advanced').open = false;
+        });
+      (async () => {
+        try {
+          account(await api('/api/yituo'));
+        } catch (e) {
+          error(e.message);
+          $('login-card').hidden = false;
+        }
+        await refresh();
+        setInterval(refresh, 1500);
+        setInterval(() => {
+          if (!$('scan').hidden) renderPairing();
+        }, 1000);
+        try {
+          const p = await api('/api/desktop-profile');
+          $('profile-model').textContent = [p.model || 'Codex', p.providerName].filter(Boolean).join(' · ');
+        } catch {}
+      })();
+    </script>
+  </body>
+</html>

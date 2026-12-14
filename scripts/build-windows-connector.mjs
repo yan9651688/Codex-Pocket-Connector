@@ -9,6 +9,7 @@ import { validateDefaults } from '../connector-core.mjs';
 import { windowsResources } from './windows-resources.mjs';
 import { validateUpdateConfig } from '../updates.mjs';
 import { releaseDirectory, publishReleaseFile } from './release-layout.mjs';
+import { ensureWindowsRuntime, WINDOWS_NODE } from './windows-runtime.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -38,13 +39,20 @@ function run(command, args, cwd) {
   if (result.error || result.status !== 0) throw new Error(`Build failed: ${result.error?.message || result.stderr || result.stdout}`);
 }
 
-export function buildWindowsConnector({ out = releaseDirectory('windows'), config = resolve(root, '.private/companion.json'), version = PRODUCT_VERSION } = {}) {
+export async function buildWindowsConnector({ out = releaseDirectory('windows'), config = resolve(root, '.private/companion.json'), version = PRODUCT_VERSION } = {}) {
   versionParts(version);
   const defaults = validateDefaults(JSON.parse(readFileSync(config, 'utf8')));
-  const stage = resolve(root, '.private', `windows-connector-build-${Date.now()}`), name = `Codex-Pocket-Connector-${version}-Windows`, directory = resolve(stage, name), bundle = resolve(directory, 'app');
+  const nodeRuntime = await ensureWindowsRuntime(resolve(root, '.private/toolchains'));
+  const stage = resolve(root, '.private', `windows-connector-build-${Date.now()}`), name = `Yituo-AI-${version}-Windows`, directory = resolve(stage, name), bundle = resolve(directory, 'app');
   mkdirSync(resolve(bundle, 'scripts'), { recursive: true }); mkdirSync(resolve(directory, 'scripts'), { recursive: true }); mkdirSync(out, { recursive: true });
-  const files = ['updates.mjs', 'file-links.mjs', 'artifact-web-server.mjs', 'version.mjs', 'pocket-scheduler.mjs', 'extensions-tools.mjs', 'workspace-tools.mjs', 'file-uploads.mjs', 'approvals.mjs', 'image-uploads.mjs', 'relay-profiles.mjs', 'companion.mjs', 'connector.mjs', 'connector-core.mjs', 'connector-runtime.mjs', 'app-server-client.mjs', 'codex-installation.mjs', 'standalone-adapter.mjs', 'desktop-runtime.mjs', 'desktop-owner-bridge.mjs', 'platform.mjs', 'lan.mjs', 'relay.mjs', 'accounts.mjs', 'contacts.mjs', 'contact-defaults.json', 'desktop-adapter.mjs', 'history.mjs', 'protocol.mjs', 'relay-connection.mjs', 'preview-tunnel.mjs', 'manager.html', 'connector.html', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
+  const files = ['tls-trust.mjs', 'yituo-account.mjs', 'yituo-provider.mjs', 'updates.mjs', 'file-links.mjs', 'artifact-web-server.mjs', 'version.mjs', 'pocket-scheduler.mjs', 'extensions-tools.mjs', 'workspace-tools.mjs', 'file-uploads.mjs', 'approvals.mjs', 'image-uploads.mjs', 'relay-profiles.mjs', 'companion.mjs', 'connector.mjs', 'connector-core.mjs', 'connector-runtime.mjs', 'app-server-client.mjs', 'codex-installation.mjs', 'standalone-adapter.mjs', 'desktop-runtime.mjs', 'desktop-owner-bridge.mjs', 'platform.mjs', 'lan.mjs', 'relay.mjs', 'accounts.mjs', 'contacts.mjs', 'contact-defaults.json', 'desktop-adapter.mjs', 'history.mjs', 'protocol.mjs', 'relay-connection.mjs', 'preview-tunnel.mjs', 'manager.html', 'connector.html', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
   for (const file of files) cpSync(resolve(root, file), resolve(bundle, file));
+  for (const file of ['desktop-profile.mjs', 'web-remote.mjs', 'remote-connector.html']) cpSync(resolve(root, file), resolve(bundle, file));
+  cpSync(resolve(root, 'mobile'), resolve(bundle, 'mobile'), { recursive: true });
+  mkdirSync(resolve(bundle, 'runtime'), { recursive: true });
+  cpSync(resolve(nodeRuntime, 'node.exe'), resolve(bundle, 'runtime/node.exe'));
+  cpSync(resolve(nodeRuntime, 'LICENSE'), resolve(bundle, 'runtime/NODE-LICENSE'));
+  writeFileSync(resolve(bundle, 'runtime/version.json'), JSON.stringify({ node: WINDOWS_NODE.version, platform: 'win32', arch: 'x64', sha256: WINDOWS_NODE.exeSha256 }, null, 2));
   const manifest = JSON.parse(readFileSync(resolve(bundle, 'package.json'), 'utf8')); manifest.pocketVersion = version; writeFileSync(resolve(bundle, 'package.json'), JSON.stringify(manifest, null, 2));
   for (const file of ['desktop-service.mjs', 'find-codex-node.ps1', 'connect-installed.ps1', 'start-connector.ps1', 'native-window.ps1']) {
     const target = resolve(bundle, 'scripts', file);
@@ -65,48 +73,54 @@ export function buildWindowsConnector({ out = releaseDirectory('windows'), confi
     cpSync(resolve(root, name), resolve(bundle, name), { recursive: true, filter: source => !source.includes('/.bin/') });
   }
   writeFileSync(resolve(bundle, 'connector-defaults.json'), JSON.stringify(defaults, null, 2));
-  const updates = validateUpdateConfig(JSON.parse(readFileSync(resolve(root, 'update-defaults.json'), 'utf8')));
-  writeFileSync(resolve(bundle, 'update-defaults.json'), JSON.stringify(updates, null, 2));
-  cpSync(resolve(root, 'docs/USER_GUIDE.md'), resolve(directory, 'Quick-Start.md'));
-  writeFileSync(resolve(directory, 'READ-ME-FIRST.txt'), '\uFEFFCodex Pocket '+version+' - Windows 11\r\n\r\n1. Install and sign in to the official Codex desktop app.\r\n2. Extract the whole ZIP and double-click Codex-Pocket.exe.\r\n3. A desktop window opens; choose LAN or public connection.\r\n4. Codex connects automatically; if needed, select its installation folder.\r\n5. Scan the QR on Android and approve the phone inside the desktop window.\r\n\r\nThe desktop window uses Microsoft Edge WebView2 Runtime. If missing, install it\r\nfrom https://developer.microsoft.com/microsoft-edge/webview2 .\r\nKeep the desktop window running while using the phone.\r\nOnly local Codex projects and chats are supported by the standalone connection.\r\nRemote hosts and ChatGPT-only chats are not included.\r\n\r\nWindows package has not yet been tested on a Windows 11 device.\r\n');
-  const zig=process.env.POCKET_ZIG || resolve(root,'.private/toolchains/zig-npm/package/zig');
+  // Match the Mac connector. The legacy test feed isn't a release default.
+  const updateConfig = arg('--updates-config', null);
+  if (updateConfig) {
+    const updates = validateUpdateConfig(JSON.parse(readFileSync(updateConfig, 'utf8')));
+    writeFileSync(resolve(bundle, 'update-defaults.json'), JSON.stringify(updates, null, 2));
+  }
+  // ASCII archive paths also extract correctly in older Windows ZIP tools;
+  // the documents themselves use Chinese UTF-8 text.
+  cpSync(resolve(root, 'docs/WINDOWS_QUICK_START.md'), resolve(bundle, 'Quick-Start.md'));
+  const zig=process.env.POCKET_ZIG || resolve(root,`.private/toolchains/zig-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-macos-0.14.1/zig`);
   const native=resolve(root,'desktop/windows/Launcher.c'), res=resolve(stage,'portable.res');
   windowsResources({output:res,icon:resolve(bundle,'Pocket.ico'),version});
-  const flags=['cc','-target','x86_64-windows-gnu','-municode','-Wl,--subsystem,windows','-O2',`-DPOCKET_VERSION=L"${version}"`];
-  run(zig,[...flags,native,res,'-lshell32','-luser32','-lgdi32','-o',resolve(directory,'Codex-Pocket.exe')],stage);
+  const flags=['cc','-target','x86_64-windows-gnu','-municode','-Wl,--subsystem,windows','-Wl,--stack,4194304','-g0','-O2',`-DPOCKET_VERSION=L"${version}"`];
+  run(zig,[...flags,native,res,'-lshell32','-luser32','-lgdi32','-o',resolve(directory,'Yituo-AI.exe')],stage);
   // Debug symbols include local compiler paths and are not part of the app.
-  rmSync(resolve(directory,'Codex-Pocket.pdb'),{force:true});
-  cpSync(resolve(directory,'Codex-Pocket.exe'),resolve(bundle,'Codex-Pocket.exe'));
+  rmSync(resolve(directory,'Yituo-AI.pdb'),{force:true});
+  cpSync(resolve(directory,'Yituo-AI.exe'),resolve(bundle,'Yituo-AI.exe'));
   // Old CMD entry points delegate to the EXE, so every launch has the same
   // kernel-owned lifetime and releases descendant listeners when it exits.
-  for(const target of [directory,bundle]) writeFileSync(resolve(target,'Open-Codex-Pocket.cmd'),'@echo off\r\nstart "" "%~dp0Codex-Pocket.exe"\r\n');
-  const payload=resolve(stage,'payload.zip');
-  if(process.platform==='darwin')run('/usr/bin/ditto',['-c','-k','--norsrc','--keepParent',bundle,payload],stage);
-  else run('zip',['-q','-r',payload,'app'],directory);
-  const embedded=resolve(stage,'embedded.res'),standalone=resolve(stage,`Codex-Pocket-Connector-${version}-Windows.exe`);
-  windowsResources({output:embedded,icon:resolve(bundle,'Pocket.ico'),version,payload});
-  const payloadSha=createHash('sha256').update(readFileSync(payload)).digest('hex');
-  run(zig,[...flags,'-DPOCKET_EMBEDDED=1',`-DPOCKET_PAYLOAD_SHA="${payloadSha}"`,native,embedded,'-lshell32','-luser32','-lgdi32','-o',standalone],stage);
+  for(const target of [directory,bundle]) writeFileSync(resolve(target,'Open-Yituo-AI.cmd'),'@echo off\r\nstart "" "%~dp0Yituo-AI.exe"\r\n');
+  for(const target of [directory,bundle]) rmSync(resolve(target,'Open-Codex-Pocket.cmd'),{force:true});
   const inventory = [];
   function walk(parent, prefix = '') { for (const entry of readdirSync(parent, { withFileTypes: true })) {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) walk(join(parent, entry.name), relative);
     else inventory.push({ path: relative, sha256: createHash('sha256').update(readFileSync(join(parent, entry.name))).digest('hex') });
   } }
-  walk(directory);
-  writeFileSync(resolve(directory, 'package-files.json'), JSON.stringify({ version, windowsRuntimeVerified: false, files: inventory }, null, 2));
-  const stagedArchive = resolve(stage, `${name}.zip`);
-  if (process.platform === 'darwin') run('/usr/bin/ditto', ['-c', '-k', '--norsrc', '--keepParent', directory, stagedArchive], stage);
-  else if (process.platform === 'win32') {
-    const encoded = Buffer.from(`$ErrorActionPreference='Stop'; Compress-Archive -LiteralPath '${directory.replaceAll("'", "''")}' -DestinationPath '${stagedArchive.replaceAll("'", "''")}' -Force`, 'utf16le').toString('base64');
-    run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], stage);
-  } else run('zip', ['-q', '-r', stagedArchive, name], stage);
-  const published = publishReleaseFile(stagedArchive, 'windows', version, out);
-  const publishedExe=publishReleaseFile(standalone,'windows',version,out,'exe');
-  return { version, executable:publishedExe.path, archive: published.path, kept: published.kept, removed: published.removed, directory, bundle, files: inventory.length, windowsRuntimeVerified: false, signing: 'unsigned Windows GUI EXE, self-extracting EXE and portable ZIP' };
+  walk(bundle);
+  writeFileSync(resolve(bundle, 'package-files.json'), JSON.stringify({ version, build: BUILD_NUMBER, platform: 'win32', arch: 'x64', node: WINDOWS_NODE.version, windowsRuntimeVerified: false, files: inventory }, null, 2));
+  const escapeNsis = value => value.replaceAll('$', '$$').replaceAll('"', '$\\"');
+  const uninstall = inventory.map(file => `Delete "$INSTDIR\\app\\${escapeNsis(file.path.replaceAll('/', '\\'))}"`);
+  uninstall.push('Delete "$INSTDIR\\app\\package-files.json"');
+  const directories = new Set();
+  for (const file of inventory) { let path = dirname(file.path); while (path !== '.') { directories.add(path); path = dirname(path); } }
+  for (const path of [...directories].sort((a, b) => b.split('/').length - a.split('/').length)) uninstall.push(`RMDir "$INSTDIR\\app\\${escapeNsis(path.replaceAll('/', '\\'))}"`);
+  uninstall.push('RMDir "$INSTDIR\\app"');
+  const uninstallFile = resolve(stage, 'uninstall-files.nsh');
+  writeFileSync(uninstallFile, uninstall.join('\n') + '\n');
+  const installer = resolve(stage, `Yituo-AI-${version}-Windows-Setup.exe`);
+  const fileVersion = [...version.split('.').slice(0, 3), BUILD_NUMBER].join('.');
+  const installedKb = Math.ceil(inventory.reduce((size, file) => size + readFileSync(resolve(bundle, file.path)).length, 0) / 1024);
+  run(process.env.POCKET_MAKENSIS || 'makensis', ['-V2', `-DOUTPUT_FILE=${installer}`, `-DAPP_DIR=${bundle}`, `-DPRODUCT_VERSION=${version}`, `-DFILE_VERSION=${fileVersion}`, `-DINSTALLED_KB=${installedKb}`, `-DUNINSTALL_FILES=${uninstallFile}`, resolve(root, 'desktop/windows/Installer.nsi')], stage);
+  if (readFileSync(installer).subarray(0, 2).toString() !== 'MZ') throw Error('安装程序格式无效');
+  const published = publishReleaseFile(installer, 'windows', version, out);
+  return { version, executable: published.path, kept: published.kept, removed: published.removed, directory, bundle, files: inventory.length, windowsRuntimeVerified: false, signing: 'unsigned NSIS installer', sha256: createHash('sha256').update(readFileSync(installer)).digest('hex') };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { console.log(JSON.stringify(buildWindowsConnector({ out: resolve(arg('--out', releaseDirectory('windows'))), config: resolve(arg('--config', resolve(root, '.private/companion.json'))), version: arg('--version', PRODUCT_VERSION) }))); }
+  try { console.log(JSON.stringify(await buildWindowsConnector({ out: resolve(arg('--out', releaseDirectory('windows'))), config: resolve(arg('--config', resolve(root, '.private/companion.json'))), version: arg('--version', PRODUCT_VERSION) }))); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }

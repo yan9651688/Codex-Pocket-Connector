@@ -9,18 +9,26 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
     var output = Data()
     var origin: URL?
     var quitting = false
+    var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let menu = NSMenu()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "退出 Codex Pocket", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 易拓 AI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let item = NSMenuItem(); item.submenu = appMenu; menu.addItem(item)
         let edit = NSMenuItem(); let editMenu = NSMenu(title: "编辑")
         for (title, action, key) in [("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("剪切", "cut:", "x"), ("全选", "selectAll:", "a")] { editMenu.addItem(withTitle: title, action: Selector(action), keyEquivalent: key) }
         edit.submenu = editMenu; menu.addItem(edit); NSApp.mainMenu = menu
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Codex Pocket"; window.minSize = NSSize(width: 720, height: 620); window.center(); window.delegate = self; window.isReleasedWhenClosed = false
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem?.button?.title = "易拓"
+        let tray = NSMenu()
+        let show = NSMenuItem(title: "打开手机远控", action: #selector(showWindow), keyEquivalent: "")
+        show.target = self; tray.addItem(show); tray.addItem(NSMenuItem.separator())
+        tray.addItem(withTitle: "退出易拓远控", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        statusItem?.menu = tray
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "易拓 AI · 手机远控"; window.minSize = NSSize(width: 720, height: 620); window.center(); window.delegate = self; window.isReleasedWhenClosed = false
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(self, name: "pocket")
         web = WKWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self; web.uiDelegate = self
@@ -29,7 +37,7 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
     }
     func showError(_ text: String) {
         let safe = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-        web.loadHTMLString("<meta charset='utf-8'><style>body{font:16px -apple-system;background:#f6f8fc;color:#182332;padding:80px}button{background:#1677ff;color:white;border:0;border-radius:12px;padding:14px 24px;font-size:16px}</style><h1>Codex Pocket</h1><p>\(safe)</p><button onclick=\"window.webkit.messageHandlers.pocket.postMessage('retry')\">重新尝试</button>", baseURL: nil)
+        web.loadHTMLString("<meta charset='utf-8'><style>body{font:16px -apple-system;background:#f6f8fc;color:#182332;padding:80px}button{background:#1677ff;color:white;border:0;border-radius:12px;padding:14px 24px;font-size:16px}</style><h1>易拓 AI</h1><p>\(safe)</p><button onclick=\"window.webkit.messageHandlers.pocket.postMessage('retry')\">重新尝试</button>", baseURL: nil)
     }
     func startBackend() {
         if backend?.isRunning == true { return }
@@ -42,7 +50,7 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         for key in ["CODEX_THREAD_ID", "CODEX_DESKTOP_CONTEXT_THREAD_ID", "CODEX_APP_TOOLS_PIPE_PATH"] { env.removeValue(forKey: key) }
         process.environment = env
         let pipe = Pipe(); process.standardOutput = pipe
-        let state = env["POCKET_STATE_DIR"] ?? (NSHomeDirectory() + "/Library/Application Support/Codex Pocket")
+        let state = env["POCKET_STATE_DIR"] ?? (NSHomeDirectory() + "/Library/Application Support/Yituo AI")
         try? FileManager.default.createDirectory(atPath: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let logPath = state + "/native-connector.log"
         if !FileManager.default.fileExists(atPath: logPath) { FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600]) }
@@ -65,18 +73,18 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         }
         process.terminationHandler = { [weak self] _ in DispatchQueue.main.async {
             guard let self = self, !self.quitting, self.backend === process else { return }
-            self.showError("连接服务已退出。请确认 Codex 已安装并登录，然后重试。详细原因保存在软件日志中。")
+            self.showError("连接服务已退出，请重试。详细原因保存在软件日志中。")
         } }
-        do { try process.run() } catch { showError("无法启动 Codex 运行环境，请重新安装连接器。"); return }
+        do { try process.run() } catch { showError("无法启动易拓运行环境，请重新安装应用。"); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self = self, self.backend === process, self.origin == nil, process.isRunning else { return }
-            self.showError("启动超时，请退出后重试，或检查本机 Codex 是否已正确安装。")
+            self.showError("启动超时，请退出后重试，或重新安装易拓 AI。");
         }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.body as? String == "retry" { startBackend() }
         if let data = message.body as? [String: String], data["action"] == "saveDiagnostics", let text = data["text"] {
-            let panel = NSSavePanel(); panel.nameFieldStringValue = "Codex-Pocket-诊断报告.json"
+            let panel = NSSavePanel(); panel.nameFieldStringValue = "Yituo-AI-诊断报告.json"
             panel.beginSheetModal(for: window) { response in if response == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) } }
         }
     }
@@ -92,11 +100,13 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         panel.beginSheetModal(for: window) { response in completionHandler(response == .OK ? panel.urls : nil) }
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        let alert = NSAlert(); alert.messageText = "Codex Pocket"; alert.informativeText = message; alert.addButton(withTitle: "继续"); alert.addButton(withTitle: "取消")
+        let alert = NSAlert(); alert.messageText = "易拓 AI"; alert.informativeText = message; alert.addButton(withTitle: "继续"); alert.addButton(withTitle: "取消")
         alert.beginSheetModal(for: window) { result in completionHandler(result == .alertFirstButtonReturn) }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return true }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
+    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return false }
     func applicationWillTerminate(_ notification: Notification) { quitting = true; if backend?.isRunning == true { backend?.terminate() } }
 }
 

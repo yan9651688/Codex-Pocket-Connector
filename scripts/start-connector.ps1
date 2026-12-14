@@ -4,7 +4,7 @@ try {
     $pocketRoot = Split-Path -Parent $PSScriptRoot
     . (Join-Path $PSScriptRoot 'find-codex-node.ps1')
     $pocketNode = Find-CodexNode
-    if (-not $env:POCKET_STATE_DIR) { $env:POCKET_STATE_DIR = Join-Path $env:LOCALAPPDATA 'Codex Pocket' }
+    if (-not $env:POCKET_STATE_DIR) { $env:POCKET_STATE_DIR = Join-Path $env:LOCALAPPDATA 'Yituo AI' }
     if (-not $env:POCKET_MANAGER_PORT) { $env:POCKET_MANAGER_PORT = '43787' }
     if (-not (Test-Path -LiteralPath $env:POCKET_STATE_DIR -PathType Container)) {
         New-Item -ItemType Directory -Path $env:POCKET_STATE_DIR -Force | Out-Null
@@ -20,15 +20,15 @@ try {
         $pocketAcl.AddAccessRule($pocketRule)
     }
     Set-Acl -LiteralPath $env:POCKET_STATE_DIR -AclObject $pocketAcl
-    Write-Host 'Opening Codex Pocket. Keep this window open while using the connector.'
+    Write-Host '正在打开易拓 AI，请在使用期间保持本窗口开启。'
     Push-Location -LiteralPath $pocketRoot
     try {
         & $pocketNode (Join-Path $pocketRoot 'connector.mjs') 2>> (Join-Path $env:POCKET_STATE_DIR 'connector.log')
         $pocketExitCode = $LASTEXITCODE
     } finally { Pop-Location }
-    if ($pocketExitCode -ne 0) { throw 'Connector failed. Check %LOCALAPPDATA%\Codex Pocket\connector.log or contact your administrator.' }
+    if ($pocketExitCode -ne 0) { throw '连接服务启动失败，请查看 %LOCALAPPDATA%\Yituo AI\connector.log。' }
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
-    Read-Host 'Press Enter to close'
+    Read-Host '按回车关闭'
     exit 1
 }

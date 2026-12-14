@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)" />
+    <meta name="theme-color" content="#141518" media="(prefers-color-scheme:dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>易拓 AI · 手机远控</title>
+    <link rel="icon" href="./logo.png" />
+    <link rel="apple-touch-icon" href="./logo.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <section id="welcome" class="intro">
+      <div class="intro-card">
+        <img src="./logo.png" width="54" height="54" alt="易拓 AI" />
+        <h1 id="welcome-title">手机远控</h1>
+        <p id="welcome-description">用手机相机扫描电脑上的二维码</p>
+        <ol id="welcome-steps">
+          <li>电脑打开易拓 AI</li>
+          <li>开启手机远控</li>
+          <li>扫码后在电脑允许连接</li>
+        </ol>
+        <strong id="pair-code" hidden></strong>
+        <div id="pair-progress" class="progress" role="status" hidden>
+          <i class="spinner"></i><span id="pair-status"></span>
+        </div>
+        <button id="cancel-pair" class="secondary" hidden>取消配对</button>
+        <button id="retry-pair" class="primary" hidden>重试连接</button>
+        <button id="back-to-devices" class="secondary" hidden>返回电脑列表</button>
+        <button id="show-browser-guide" class="text-button">微信打不开？</button>
+      </div>
+    </section>
+    <section id="browser-guide" class="intro" hidden aria-labelledby="guide-title">
+      <div class="intro-card">
+        <img src="./logo.png" width="48" height="48" alt="易拓 AI" />
+        <h1 id="guide-title">浏览器打开</h1>
+        <p>点微信右上角「···」选择浏览器</p>
+        <label for="browser-link">配对链接，请勿转发</label>
+        <input id="browser-link" readonly autocomplete="off" spellcheck="false" />
+        <button id="copy-browser-link" class="primary">复制链接</button>
+        <p id="browser-copy-status" role="status">也可用手机相机重新扫码</p>
+        <button id="continue-current-browser" class="text-button">在此继续</button>
+      </div>
+    </section>
+    <main id="workspace" class="shell" hidden>
+      <aside id="sidebar" aria-label="我的对话">
+        <div class="brand">
+          <img src="./logo.png" alt="" width="32" height="32" /><strong>手机远控</strong>
+          <button id="close-drawer" class="icon-button" aria-label="收起对话列表" hidden>
+            <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          </button>
+        </div>
+        <div class="computer-row">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="13" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+          </svg>
+          <select id="computer" aria-label="选择电脑"></select>
+          <button id="refresh-list" class="icon-button" aria-label="刷新对话" title="刷新对话">
+            <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6" /></svg>
+          </button>
+        </div>
+        <label class="search"
+          ><svg viewBox="0 0 24 24">
+            <circle cx="10.5" cy="10.5" r="6.8" />
+            <path d="m16 16 5 5" /></svg
+          ><input id="search" placeholder="搜索对话或项目" type="search" aria-label="搜索对话或项目"
+        /></label>
+        <div class="switch" role="group" aria-label="对话视图">
+          <button id="recent" aria-pressed="true">最近</button
+          ><button id="projects" aria-pressed="false">项目</button>
+        </div>
+        <div id="list-status" role="status" hidden></div>
+        <nav id="threads" aria-label="对话列表"></nav>
+        <footer>
+          <button class="connection" id="list-connection" aria-label="重新连接电脑">
+            <i></i><span>连接中</span>
+          </button>
+          <button class="text-button" id="forget">移除电脑</button>
+        </footer>
+      </aside>
+      <button type="button" id="drawer-scrim" aria-label="关闭列表" tabindex="-1" hidden></button>
+      <section id="chat" class="chat">
+        <header class="chat-header">
+          <button
+            class="icon-button"
+            id="open-drawer"
+            aria-label="打开对话列表"
+            aria-controls="sidebar"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h13M3 19h16" /></svg>
+          </button>
+          <div class="heading">
+            <h1 id="thread-title">选择对话</h1>
+            <p id="thread-meta"></p>
+          </div>
+          <button id="reconnect" class="connection" title="刷新连接" aria-label="刷新连接">
+            <i></i><span>连接中</span>
+          </button>
+        </header>
+        <div id="notice" role="status" hidden>
+          <span></span><button type="button" class="text-button" id="notice-action"></button>
+        </div>
+        <div class="reader">
+          <div id="timeline" tabindex="0" aria-label="对话内容"></div>
+          <button type="button" id="jump" hidden>
+            <svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7" /></svg><span>回到最新</span>
+          </button>
+        </div>
+        <div id="approvals"></div>
+        <form id="composer" hidden>
+          <div id="send-state" role="status" hidden>
+            <span></span><button type="button" id="check-send" class="text-button">核对结果</button>
+          </div>
+          <div class="composer-box">
+            <div id="photos" hidden></div>
+            <textarea
+              id="message"
+              placeholder="发消息给 Codex"
+              rows="1"
+              maxlength="100000"
+              aria-label="发送给 Codex 的消息"
+            ></textarea>
+            <div class="composer-actions">
+              <input
+                id="photo-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                hidden
+              />
+              <button type="button" id="add-photo" class="icon-button" aria-label="添加图片" title="添加图片">
+                <svg viewBox="0 0 24 24">
+                  <rect x="3" y="3" width="18" height="18" rx="4" />
+                  <circle cx="9" cy="9" r="1.6" />
+                  <path d="m21 16-5-5-9.5 10" />
+                </svg>
+              </button>
+              <button type="button" id="settings-open" aria-haspopup="dialog" disabled>
+                <span id="model-name">同步中</span><span id="permission"></span
+                ><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+              <button id="stop" type="button" class="icon-button" aria-label="停止任务" title="停止任务" hidden>
+                <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+              </button>
+              <button
+                id="send"
+                type="submit"
+                class="icon-button primary"
+                disabled
+                aria-label="发送"
+                title="发送"
+              >
+                <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
+    <dialog id="settings" aria-labelledby="settings-heading">
+      <header>
+        <h2 id="settings-heading">会话设置</h2>
+        <button id="settings-close" class="icon-button" aria-label="关闭设置">×</button>
+      </header>
+      <fieldset id="setting-fields" disabled>
+        <label>模型<select id="setting-model"></select></label>
+        <label>推理强度<select id="setting-effort"></select></label>
+        <label>访问权限<select id="setting-permission"></select></label>
+      </fieldset>
+      <label id="full-access-notice" hidden
+        ><input
+          type="checkbox"
+          id="full-access-confirm"
+        />允许写入文件、执行命令和访问网络，多数操作不再询问。</label
+      >
+      <p id="settings-status" role="status">仅对当前对话的后续任务生效</p>
+      <div class="actions">
+        <button id="settings-reload" class="secondary" hidden>重新读取</button
+        ><button id="settings-save" class="primary" disabled>保存设置</button>
+      </div>
+    </dialog>
+    <dialog id="detail-dialog" aria-labelledby="detail-title">
+      <header>
+        <h2 id="detail-title">完整内容</h2>
+        <button id="copy-detail" class="text-button">复制全文</button
+        ><button id="close-detail" class="icon-button" aria-label="关闭完整内容">×</button>
+      </header>
+      <pre id="detail-text"></pre>
+    </dialog>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -11,7 +11,7 @@ import { PRODUCT_VERSION, BUILD_NUMBER, compareVersions, versionParts } from './
 const MAX_MANIFEST = 128 * 1024;
 export const updatePlatform = platform => ({ darwin: 'macos', win32: 'windows', android: 'android' })[platform] ?? null;
 export function assetName(platform, version) {
-  return platform === 'android' ? `Codex-Pocket-${version}.apk` : `Codex-Pocket-Connector-${version}-${platform === 'macos' ? 'macOS.zip' : 'Windows.exe'}`;
+  return platform === 'android' ? `Yituo-AI-${version}.apk` : `Yituo-AI-${version}-${platform === 'macos' ? 'macOS.zip' : 'Windows.exe'}`;
 }
 export function validateUpdateConfig(config) {
   if (!config) throw Error('更新服务尚未配置，请联系维护者。');
@@ -58,7 +58,7 @@ export function verifyRelease(bytes, config) {
 // settings never participate in update requests; redirects are deliberately rejected.
 export function updateRequest(url, config, { signal, timeout = 15000 } = {}) {
   return new Promise((resolvePromise, reject) => {
-    const req = https.get(url, { agent:false, ca:config.caCert, signal:signal ?? AbortSignal.timeout(timeout),
+    const req = https.get(url, { agent:false, ca:[...tls.rootCertificates, config.caCert], signal:signal ?? AbortSignal.timeout(timeout),
       headers:{ 'Accept-Encoding':'identity', 'Cache-Control':'no-cache' },
       checkServerIdentity(host, cert) {
         const error = tls.checkServerIdentity(host, cert);

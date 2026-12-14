@@ -1,5 +1,10 @@
 #!/bin/zsh
 # Source this file; only try the named desktop bundles, never an arbitrary PATH node.
+if [[ -x "$PWD/runtime/node" ]]; then
+  POCKET_NODE="$PWD/runtime/node"
+  # The bridge always uses the user's installed desktop Codex.
+  return 0
+fi
 if [[ -n "${POCKET_NODE:-}" && -x "$POCKET_NODE" ]]; then
   return 0
 fi

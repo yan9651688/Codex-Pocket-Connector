@@ -6,6 +6,8 @@ function Find-CodexNode {
         $value = [Environment]::GetEnvironmentVariable($name)
         if (-not [String]::IsNullOrWhiteSpace($value)) { $candidates.Add($value) }
     }
+    # A release carries its own verified runtime, independent of Codex updates.
+    $candidates.Add((Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\node.exe'))
 
     $roots = New-Object 'System.Collections.Generic.List[string]'
     if ($env:POCKET_CODEX_INSTALL) {
@@ -57,5 +59,5 @@ function Find-CodexNode {
             }
         } catch { continue }
     }
-    throw 'Codex bundled Node 22.13+ was not found. Install and open the official Codex Windows app, sign in, then reopen Codex Pocket. Official download: https://chatgpt.com/codex . A custom desktop location can use POCKET_NODE to point to its bundled node.exe.'
+    throw '未找到可用的 Node 运行环境。请重新下载完整的易拓 AI 安装包；本应用已内置运行环境，无需另行安装 Node。'
 }

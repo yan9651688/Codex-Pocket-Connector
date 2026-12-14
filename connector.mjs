@@ -13,10 +13,18 @@ import { CodexInstallation } from './codex-installation.mjs';
 import { RelayProfiles } from './relay-profiles.mjs';
 import { ConnectorRuntime } from './connector-runtime.mjs';
 import { UpdateManager, loadUpdateConfig } from './updates.mjs';
+import { YituoProvider } from './yituo-provider.mjs';
+import { YituoAccount } from './yituo-account.mjs';
+import { desktopProfile } from './desktop-profile.mjs';
+import { relayUrl } from './tls-trust.mjs';
+import { relayRequest } from './companion.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const hashScript = html => createHash('sha256').update(html.match(/<script>([\s\S]*?)<\/script>/)[1]).digest('base64');
-export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), onShutdown } = {}) {
+export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), open = openBrowser, onShutdown } = {}) {
+  const provider = new YituoProvider(paths.state);
+  const yituo = new YituoAccount(paths.state);
+  let accountBusy = false;
   const profiles = new RelayProfiles(paths, defaults);
   const enrollments=new Map(), accounts=new Map();
   const enrollment = () => { const key=profiles.paths().state; if(!enrollments.has(key))enrollments.set(key,new Enrollment({ paths:profiles.paths(), defaults:profiles.defaults(), ...(request ? { request } : {}) }));return enrollments.get(key); };
@@ -37,7 +45,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
     const response = await fetch(`http://127.0.0.1:${currentPort(config)}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${config.managerToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(5000) });
     const data = await response.json(); if (!response.ok) throw new Error(data.error || '配对服务尚未就绪'); return data;
   };
-  const html = readFileSync(resolve(root, 'connector.html'), 'utf8');
+  const html = readFileSync(resolve(root, 'remote-connector.html'), 'utf8');
   const origin = () => `http://127.0.0.1:${server.address().port}`;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
@@ -49,7 +57,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
     if (req.method === 'GET' && url.pathname === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(html); }
     if (req.method === 'GET' && url.pathname === '/assets/logo.png') { res.setHeader('Content-Type', 'image/png'); return res.end(readFileSync(resolve(root, 'design/brand/codex-pocket-logo.png'))); }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) { res.writeHead(401).end(JSON.stringify({ error: '请重新打开 Codex Pocket 电脑连接器，以获取当前管理链接。' })); return; }
+    if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) { res.writeHead(401).end(JSON.stringify({ error: '请重新打开易拓 AI，以获取当前管理链接。' })); return; }
     try {
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const active=activePaths();const config = existsSync(active.config) ? readJson(active.config) : null;
@@ -63,16 +71,57 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
         const active=activePaths();
         if(!existsSync(active.config)) throw new Error('请先连接 Codex');
-        const current=await currentStatus(readJson(active.config));
-        if(!current?.desktopReady || !current?.relayOnline || missingCapabilities(current).length) throw new Error('请先完成第二步，成功连接 Codex 后再配对手机');
-        return res.end(JSON.stringify(await managerRequest('/api/pairing')));
+        const config = readJson(active.config);
+        const current=await currentStatus(config);
+        if(!current?.desktopReady || !current?.relayOnline || missingCapabilities(current).length) throw new Error('请先开启手机远控，连接成功后再扫码');
+        // An offline phone can still hold a valid grant. Its consumed code must
+        // never be shown as a usable QR when the window reopens.
+        const pairing = await (request ?? relayRequest)(config, '/api/hosts/status', {hostId: config.hostId});
+        if (pairing.mobilePaired === true) return res.end(JSON.stringify({mobilePaired: true}));
+        if (pairing.mobilePaired !== false) throw new Error('未能确认手机授权，请重试');
+        const links = await managerRequest('/api/pairing');
+        return res.end(JSON.stringify({...links, mobilePaired: false, expiresAt: Math.min(links.expiresAt, pairing.pairExpiresAt ?? links.expiresAt)}));
       }
       if (req.method === 'GET' && url.pathname === '/api/diagnostics') return res.end(JSON.stringify(await diagnose({ paths:activePaths(), defaults: profiles.defaults(), managerPort, status:currentStatus, ...(request ? { request } : {}) })));
       if (req.method === 'GET' && url.pathname === '/api/updates') return res.end(JSON.stringify(updates.state()));
+      if (req.method === 'GET' && url.pathname === '/api/provider') return res.end(JSON.stringify(provider.state()));
+      if (req.method === 'GET' && url.pathname === '/api/desktop-profile') return res.end(JSON.stringify(await desktopProfile({ binary: installation.binary() })));
+      if (req.method === 'GET' && url.pathname === '/api/yituo') return res.end(JSON.stringify({ ...yituo.state(), groups: yituo.state().loggedIn ? await yituo.groups() : [], provider: provider.state() }));
+      if (req.method === 'GET' && url.pathname === '/api/yituo/models') return res.end(JSON.stringify({ models: await yituo.models(url.searchParams.get('group')) }));
       if (req.method !== 'POST') { res.writeHead(404).end('{}'); return; }
       let text = ''; for await (const part of req) { text += part; if (Buffer.byteLength(text) > 32768) throw new Error('输入内容过长'); }
       const body = JSON.parse(text || '{}');
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('输入内容无效');
+      if (['/api/yituo/login', '/api/yituo/sync', '/api/yituo/configure'].includes(url.pathname)) {
+        if (accountBusy || runtime.busy || provider.busy) throw Error('正在处理，请稍候');
+        if (runtime.app) throw Error('请先断开连接，再更改账号配置');
+        accountBusy = true;
+        try {
+          if (url.pathname.endsWith('/login')) {
+            const signedIn = await yituo.login(body);
+            if (signedIn.requiresVerification) return res.end(JSON.stringify(signedIn));
+            if (provider.state().user?.id !== signedIn.user?.id) provider.clear();
+          }
+          if (mode() === 'cloud') {
+            const session = await account().exchangeYituo(await yituo.token());
+            await enrollment().registerAccount({ token: session.token, user: session.user });
+          }
+          if (url.pathname.endsWith('/configure')) await provider.save(await yituo.configuration({ group: body.group, model: body.model }));
+          return res.end(JSON.stringify({ ...yituo.state(), groups: await yituo.groups(), provider: provider.state() }));
+        } finally { accountBusy = false; }
+      }
+      if (url.pathname === '/api/yituo/logout') {
+        if (accountBusy || runtime.busy || provider.busy) throw Error('正在处理，请稍候');
+        await runtime.stop();
+        try { await account().logout(); } catch {}
+        provider.clear();
+        return res.end(JSON.stringify(await yituo.logout()));
+      }
+      if (url.pathname === '/api/provider') {
+        if (runtime.busy || provider.busy || accountBusy) throw Error('正在连接或验证，请稍候');
+        if (runtime.app) throw Error('请先断开连接，再更改模型配置');
+        return res.end(JSON.stringify(await provider.save({ mode: 'yituo', apiKey: body.apiKey, model: body.model })));
+      }
       if (url.pathname === '/api/updates/automatic') return res.end(JSON.stringify(await updates.checkAutomatically()));
       if (url.pathname === '/api/updates/decision') { if(typeof body.accept!=='boolean')throw Error('请选择是否更新'); return res.end(JSON.stringify(updates.decide(body.accept))); }
       if (url.pathname === '/api/updates/check') return res.end(JSON.stringify(await updates.check()));
@@ -94,9 +143,16 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         return res.end(JSON.stringify({mode:body.mode}));
       }
       if (url.pathname === '/api/connect') {
+        if (accountBusy) throw Error('正在登录易拓，请稍候');
+        // Keep existing account-bound/legacy installations reconnectable. The
+        // web UI requires Yituo sign-in and the relay rejects unowned web pairs.
+        if (mode() === 'cloud' && yituo.state().loggedIn) {
+          const session = await account().exchangeYituo(await yituo.token());
+          await enrollment().registerAccount({ token: session.token, user: session.user });
+        }
         if (mode() === 'cloud') await prepareCloud();
         else { const prepared=prepareLan(paths.state); if(prepared.pairingChanged){lanPairingChanged=true;await runtime.stop();} }
-        return res.end(JSON.stringify(await runtime.connect(activePaths(), {binary:installation.binary()})));
+        return res.end(JSON.stringify(await runtime.connect(activePaths(), { binary: installation.binary(), desktopOnly: true })));
       }
       if(url.pathname === '/api/codex/pick') return res.end(JSON.stringify(await installation.pick()));
       if(url.pathname === '/api/codex/installation') {
@@ -106,6 +162,13 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       }
       if (url.pathname === '/api/shutdown' && onShutdown) { res.end(JSON.stringify({stopping:true})); onShutdown(); return; }
       if (url.pathname === '/api/disconnect') { if(runtime.busy)throw new Error('正在连接，请稍候。');await runtime.stop(); return res.end(JSON.stringify({ stopped: true })); }
+      if (url.pathname === '/api/mobile/open') {
+        const pairing = await managerRequest('/api/pairing');
+        const target = new URL(pairing.webLink);
+        const expected = relayUrl(profiles.defaults(), '/mobile/');
+        if (target.origin !== expected.origin || target.pathname !== expected.pathname) throw new Error('手机入口无效');
+        open(target.href); return res.end(JSON.stringify({ opened: true }));
+      }
       if (url.pathname === '/api/pair/decision') return res.end(JSON.stringify(await managerRequest('/api/decision', body)));
       if (url.pathname === '/api/pair/renew') return res.end(JSON.stringify(await managerRequest('/api/reset', {})));
       if (url.pathname === '/api/register') return res.end(JSON.stringify(await enrollment().register(body)));
@@ -127,7 +190,14 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
   });
   server.requestTimeout = 20000;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
-  return { server, token, url: `${origin()}/#${token}`, runtime, close: async () => { await updates.close(); await runtime.stop(); await new Promise(resolve => server.close(resolve)); } };
+  const refreshAccount = setInterval(async () => {
+    if (accountBusy || !yituo.state().loggedIn || mode() !== 'cloud') return;
+    accountBusy = true;
+    try { await account().exchangeYituo(await yituo.token()); } catch { /* Relay expiry closes stale authorizations. The next connection shows the error. */ }
+    finally { accountBusy = false; }
+  }, 120000);
+  refreshAccount.unref();
+  return { server, token, url: `${origin()}/#${token}`, runtime, close: async () => { clearInterval(refreshAccount); await updates.close(); await runtime.stop(); await new Promise(resolve => server.close(resolve)); } };
 }
 
 async function main() {

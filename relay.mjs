@@ -5,9 +5,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { checkHost, checkSecret, digest, equalHash, secret, MAX_FRAME } from './protocol.mjs';
 import { Accounts } from './accounts.mjs';
+import { WebRemote } from './web-remote.mjs';
 
 function error(status, message) { return Object.assign(new Error(message), { status }); }
 async function jsonBody(req, limit = 8192) {
@@ -17,7 +19,11 @@ async function jsonBody(req, limit = 8192) {
   try { return JSON.parse(body); } catch { throw error(400, 'Invalid JSON'); }
 }
 
-export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowInsecureLocal = false, clock = Date.now, androidCertificate = '', allowPeer = () => true } = {}) {
+export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowInsecureLocal = false, clock = Date.now, androidCertificate = '', allowPeer = () => true, trustedLoopbackProxy = false } = {}) {
+  const clientAddress = req => {
+    const peer = req.socket.remoteAddress, forwarded = req.headers['x-real-ip'];
+    return trustedLoopbackProxy && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer) && typeof forwarded === 'string' && isIP(forwarded) ? forwarded : peer;
+  };
   if (!checkSecret(adminToken)) throw new Error('A 32-byte RELAY_ADMIN_TOKEN is required');
   if (!cert && !allowInsecureLocal) throw new Error('TLS certificate required');
   if (dbPath !== ':memory:') mkdirSync(dirname(resolve(dbPath)), { recursive: true, mode: 0o700 });
@@ -45,9 +51,12 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
     return current;
   }
   const getHost = id => db.prepare('SELECT * FROM hosts WHERE id=?').get(id);
-  const accounts = new Accounts(db, { clock, administrator: admin, androidCertificate, computerOnline: hostId => routes.get(hostId)?.desktop?.readyState === WebSocket.OPEN, disconnect(userId, hostIds) {
+  const accounts = new Accounts(db, { clock, clientAddress, administrator: admin, androidCertificate, computerOnline: hostId => routes.get(hostId)?.desktop?.readyState === WebSocket.OPEN, disconnect(userId, hostIds) {
     for (const [hostId, peers] of routes) if (hostIds ? hostIds.includes(hostId) : accounts.owner(hostId) === userId) for (const ws of Object.values(peers)) ws.close(4003, 'Account authorization changed');
   } });
+  const web = new WebRemote({ db, accounts, getHost, notifyPair: pending, clock, tls: !!cert,
+    notifyCancelled: (hostId,fingerprint)=>send(relayState(hostId).desktop,{type:'pair/cancelled',fingerprint}) });
+  const webConnection = Symbol('approved browser connection');
   function admin(req) {
     if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${adminToken}`))) throw error(401, 'Unauthorized');
   }
@@ -64,7 +73,11 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
     const hash = role === 'desktop' ? host?.desktop_hash : host?.mobile_hash;
     if (!checkSecret(token) || !hash || !equalHash(digest(token), hash)) throw error(401, 'Unauthorized');
     accounts.assertHostAllowed(hostId);
-    if (role === 'mobile') { if (claimHost(hostId)) throw error(403, '请先在手机登录并完成配对'); accounts.requireMobileSession(req, hostId, hash); }
+    if (role === 'mobile') {
+      if (claimHost(hostId)) throw error(403, '请先在手机登录并完成配对');
+      if (req[webConnection]) web.grant(hostId, token);
+      else accounts.requireMobileSession(req, hostId, hash);
+    }
     return host;
   }
   function relayState(id) { return routes.get(id) ?? {}; }
@@ -76,10 +89,11 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
   }
   function pending(id) {
     const host = getHost(id);
+    if (web.expirePending(host)) return;
     if (host?.pending_hash) send(relayState(id).desktop, { type: 'pair/request', name: host.pending_name, fingerprint: host.pending_hash.slice(0, 12) });
   }
   function rateLimit(req) {
-    const ip = req.socket.remoteAddress;
+    const ip = clientAddress(req);
     const now = Date.now(); let entry = limits.get(ip);
     if (!entry || entry.until < now) entry = { until: now + 60_000, count: 0 };
     if (++entry.count > 120) throw error(429, 'Too many requests');
@@ -95,11 +109,14 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       if (!allowPeer(req.socket.remoteAddress)) throw error(403, 'Only local network peers are allowed');
       rateLimit(req);
       const path = new URL(req.url, 'http://relay').pathname;
+      if (web.serve(path, req, res)) return;
       if (req.method === 'GET' && path === '/healthz') return res.end(JSON.stringify({ ok: true, protocol: 1, service: 'codex-pocket', enrollment: 'invite-v1', accounts: 'approval-v1', desktopEnrollment: 'mobile-claim-v1', computers:'multi-v1', deviceRemoval:'selected-v1', accountDeletion:'confirmed-v1' }));
       if (req.method !== 'POST') throw error(404, 'Not found');
       if (path === '/api/admin/contacts') accounts.session(req, { admin:true });
       const body = await jsonBody(req, path === '/api/admin/contacts' ? 1450000 : 8192);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw error(400, 'Invalid JSON object');
+      const webResult = web.handle(path, req, body);
+      if (webResult !== null) return res.end(JSON.stringify(webResult));
       if (path.startsWith('/api/account/') || path.startsWith('/api/admin/')) {
         const result = await accounts.handle(req, path, body);
         if (result !== null) return res.end(JSON.stringify(result));
@@ -112,7 +129,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
           db.prepare('UPDATE mobile_claim_hosts SET last_seen=? WHERE host_id=?').run(clock(), body.hostId);
           return res.end(JSON.stringify({ ok: true, recovered: true, mobileClaim: !!claimHost(body.hostId) }));
         }
-        const ip = req.socket.remoteAddress, now = clock();
+        const ip = clientAddress(req), now = clock();
         const budget = preparations.get(ip);
         const entry = budget && budget.until > now ? budget : { count: 0, until: now + 60_000 };
         preparations.set(ip, entry);
@@ -137,9 +154,12 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
         validateHost(body); db.exec('BEGIN IMMEDIATE');
         try {
           const existing = getHost(body.hostId);
-          if (existing && (!equalHash(existing.desktop_hash, digest(body.desktopToken)) || accounts.owner(body.hostId) !== user.id)) throw error(409, '电脑身份已被使用');
+          const claimable = existing && claimHost(body.hostId) && !existing.mobile_hash && !accounts.owner(body.hostId);
+          if (existing && (!equalHash(existing.desktop_hash, digest(body.desktopToken)) || (accounts.owner(body.hostId) !== user.id && !claimable))) throw error(409, '电脑身份已被使用');
           if (!existing) insertHost(body);
-          accounts.bindHost(user.id, body.hostId); db.exec('COMMIT');
+          accounts.bindHost(user.id, body.hostId);
+          db.prepare('DELETE FROM mobile_claim_hosts WHERE host_id=?').run(body.hostId);
+          db.exec('COMMIT');
           accounts.event(user.id, user.id, 'computer.bound', 'info', '用户绑定了电脑', { name: body.name.trim() });
         } catch(e) { db.exec('ROLLBACK'); throw e; }
         return res.end(JSON.stringify({ ok: true, ownerId: user.id }));
@@ -234,12 +254,14 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       }
       if (path === '/api/pair/decision') {
         const host = authenticate(req, 'desktop', body.hostId);
+        if (web.expirePending(host)) throw error(409, '配对请求已过期，请重新扫码');
         if (!host.pending_hash) throw error(409, 'No pending device');
         if (body.fingerprint !== host.pending_hash.slice(0, 12)) throw error(409, 'Pairing request changed');
         db.exec('BEGIN IMMEDIATE');
         try {
           const claim = claimHost(body.hostId);
           if (body.accept === true) {
+            web.approvePending(host);
             if (claim) {
               accounts.verifyClaimSession(claim.pending_session_hash, claim.pending_user_id);
               accounts.bindHost(claim.pending_user_id, body.hostId);
@@ -267,12 +289,18 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
     } catch (e) { res.statusCode = e.status ?? 500; res.end(JSON.stringify({ error: e.status ? e.message : 'Internal server error' })); }
   }
   const server = cert ? https.createServer({ cert, key, minVersion: 'TLSv1.2' }, handler) : http.createServer(handler);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false, handleProtocols: protocols => protocols.has('yituo-remote') ? 'yituo-remote' : false });
   server.on('upgrade', (req, socket, head) => {
     try {
       if (!allowPeer(req.socket.remoteAddress)) throw error(403, 'Only local network peers are allowed');
       rateLimit(req);
-      if (req.url !== '/relay' || req.headers.origin) throw error(403, 'Forbidden');
+      if (req.url === '/web-relay') {
+        const ticket = web.consume(req);
+        req.headers.authorization = `Bearer ${ticket.mobileToken}`;
+        req.headers['x-pocket-host'] = ticket.hostId;
+        req.headers['x-pocket-role'] = 'mobile';
+        req[webConnection] = true;
+      } else if (req.url !== '/relay' || req.headers.origin) throw error(403, 'Forbidden');
       const id = req.headers['x-pocket-host'], role = req.headers['x-pocket-role'];
       if (!['desktop', 'mobile'].includes(role)) throw error(401, 'Unauthorized');
       authenticate(req, role, id);

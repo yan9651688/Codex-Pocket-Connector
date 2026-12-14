@@ -28,3 +28,15 @@ test('public certificate import refuses private keys without persisting their co
   await assert.rejects(profiles.validate({...f.defaults,caCert:f.defaults.caCert+'\n-----BEGIN PRIVATE KEY-----\nprivate'}),/不能导入私钥/);
   assert.equal(profiles.info().builtin,true);
 });
+
+test('moving the built-in service isolates old pairing while retaining it for rollback', async t => {
+  const old = await fixture(), current = await fixture(); t.after(()=>old.close()); t.after(()=>current.close());
+  const enrolled = await old.enroll('upgrade');
+  const profiles = new RelayProfiles(enrolled.paths, current.defaults);
+  assert.equal(profiles.info().builtin, true);
+  assert.notEqual(profiles.paths().state, enrolled.paths.state);
+  assert.equal(existsSync(profiles.paths().config), false);
+  assert.equal(readJson(enrolled.paths.config).hostId, enrolled.config.hostId);
+  const rollback = new RelayProfiles(enrolled.paths, old.defaults);
+  assert.equal(rollback.paths().state, enrolled.paths.state);
+});

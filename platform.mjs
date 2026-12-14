@@ -11,9 +11,9 @@ const psQuote = value => `'${String(value).replaceAll("'", "''")}'`;
 export function connectorStateDirectory({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const paths = platformPath(platform);
   const state = env.POCKET_STATE_DIR || (platform === 'win32'
-    ? paths.join(env.LOCALAPPDATA || paths.join(home, 'AppData', 'Local'), 'Codex Pocket')
-    : platform === 'darwin' ? paths.join(home, 'Library', 'Application Support', 'Codex Pocket')
-      : paths.join(env.XDG_STATE_HOME || paths.join(home, '.local', 'state'), 'Codex Pocket'));
+    ? paths.join(env.LOCALAPPDATA || paths.join(home, 'AppData', 'Local'), 'Yituo AI')
+    : platform === 'darwin' ? paths.join(home, 'Library', 'Application Support', 'Yituo AI')
+      : paths.join(env.XDG_STATE_HOME || paths.join(home, '.local', 'state'), 'Yituo AI'));
   if (!paths.isAbsolute(state)) throw new Error('Codex Pocket state directory must be an absolute path');
   return paths.normalize(state);
 }

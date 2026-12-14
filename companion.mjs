@@ -15,6 +15,7 @@ import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
 import { linkedFilePaths, localFilePath } from './file-links.mjs';
 import { RelayConnection } from './relay-connection.mjs';
+import { pinnedTls, relayUrl } from './tls-trust.mjs';
 import { startLanRelay } from './lan.mjs';
 import { CipherChannel, secret, digest, equalHash, validateCommand, MUTATIONS, MAX_FRAME } from './protocol.mjs';
 
@@ -27,7 +28,7 @@ export function savePrivate(path, data) {
 export function relayRequest(config, path, body, token = config.desktopToken) {
   return new Promise((resolve, reject) => {
     const data = Buffer.from(JSON.stringify(body));
-    const request = https.request(new URL(path, config.mode==='lan'?`https://127.0.0.1:${config.lanPort}`:config.relay), { method: 'POST', ca: config.caCert, ...(config.mode==='lan'?{agent:false}:{}),
+    const request = https.request(relayUrl(config, path), { method: 'POST', ...pinnedTls(config), ...(config.mode==='lan'?{agent:false}:{}),
       headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, timeout: 15000 }, response => {
       let text = '';
       response.on('data', chunk => { text += chunk; if (text.length > (['/api/account/contacts','/api/admin/contacts'].includes(path) ? 1450000 : 100000)) request.destroy(new Error('Relay response too large')); });
@@ -251,8 +252,8 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     })();
     return desktopConnecting;
   }
-  const url = new URL('/relay', config.mode==='lan'?`https://127.0.0.1:${config.lanPort}`:config.relay); url.protocol = 'wss:';
-  const link = new RelayConnection(url, { ca: config.caCert, maxPayload: MAX_FRAME, headers: { Authorization: `Bearer ${config.desktopToken}`, 'X-Pocket-Host': config.hostId, 'X-Pocket-Role': 'desktop' } }, {
+  const url = relayUrl(config, '/relay'); url.protocol = 'wss:';
+  const link = new RelayConnection(url, { ...pinnedTls(config), maxPayload: MAX_FRAME, headers: { Authorization: `Bearer ${config.desktopToken}`, 'X-Pocket-Host': config.hostId, 'X-Pocket-Role': 'desktop' } }, {
     onOpen: () => { relayError = ''; connectionLog('relay.open'); },
     onDisconnect: reason => {
       connectionLog('relay.disconnected', { reason });
@@ -355,7 +356,10 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
         const pairing = { claimFromMobile:config.mobileClaim === true, v:1, mode:config.mode==='lan'?'lan':'cloud', relay:config.relay, hostId:config.hostId, name:config.name, pairCode:config.pairCode, key:config.key, pin:config.pin, expiresAt:config.pairExpires };
         const link = 'codexpocket://pair?data=' + Buffer.from(JSON.stringify(pairing)).toString('base64url');
-        return res.end(JSON.stringify({ link, qr: await QRCode.toDataURL(link, { width: 420, margin: 2 }), expiresAt: config.pairExpires }));
+        const webPairing = { v: 1, hostId: config.hostId, name: config.name, pairCode: config.pairCode, key: config.key, expiresAt: config.pairExpires };
+        const webLink = new URL(`${config.basePath || ''}/mobile/`, config.relay);
+        webLink.hash = Buffer.from(JSON.stringify(webPairing)).toString('base64url');
+        return res.end(JSON.stringify({ link, qr: await QRCode.toDataURL(link, { width: 420, margin: 2 }), webLink: webLink.href, webQr: await QRCode.toDataURL(webLink.href, { width: 420, margin: 2 }), expiresAt: config.pairExpires }));
       }
       if (req.method === 'POST') {
         let body = ''; for await (const part of req) { body += part; if (body.length > 4096) throw new Error('Request too large'); }

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { connectorStateDirectory, findDesktopEndpoints, openBrowser, processIdentity, windowsConnectionCommand } from '../platform.mjs';
 
 test('connector state remains per-user on Windows and honors explicit absolute paths', () => {
-  assert.equal(connectorStateDirectory({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\User Name\\AppData\\Local' }, home: 'C:\\Users\\User Name' }), 'C:\\Users\\User Name\\AppData\\Local\\Codex Pocket');
-  assert.equal(connectorStateDirectory({ platform: 'win32', env: {}, home: 'D:\\Users\\Test' }), 'D:\\Users\\Test\\AppData\\Local\\Codex Pocket');
+  assert.equal(connectorStateDirectory({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\User Name\\AppData\\Local' }, home: 'C:\\Users\\User Name' }), 'C:\\Users\\User Name\\AppData\\Local\\Yituo AI');
+  assert.equal(connectorStateDirectory({ platform: 'win32', env: {}, home: 'D:\\Users\\Test' }), 'D:\\Users\\Test\\AppData\\Local\\Yituo AI');
   assert.equal(connectorStateDirectory({ platform: 'win32', env: { POCKET_STATE_DIR: 'D:\\Private State' }, home: 'C:\\Users\\Test' }), 'D:\\Private State');
   assert.throws(() => connectorStateDirectory({ platform: 'win32', env: { POCKET_STATE_DIR: 'relative' } }), /absolute/);
-  assert.equal(connectorStateDirectory({ platform: 'darwin', env: {}, home: '/Users/test' }), '/Users/test/Library/Application Support/Codex Pocket');
+  assert.equal(connectorStateDirectory({ platform: 'darwin', env: {}, home: '/Users/test' }), '/Users/test/Library/Application Support/Yituo AI');
 });
 
 test('Windows endpoints use the observed fixed IPC and explicit tools context without pipe enumeration', async () => {

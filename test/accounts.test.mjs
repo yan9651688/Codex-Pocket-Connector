@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
 import { secret, digest, CipherChannel } from '../protocol.mjs';
-import { ConnectorAccount, Enrollment, readJson } from '../connector-core.mjs';
+import { ConnectorAccount, Enrollment, readJson, writePrivate } from '../connector-core.mjs';
 import { relayRequest } from '../companion.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
@@ -219,6 +219,7 @@ test('removed computers reconnect with fresh credentials and can be approved und
     close(){this.ready=false}
   }
   const runtime=new ConnectorRuntime({createAdapter:()=>new Adapter()});
+  writePrivate(paths.state+'/yituo-provider.json', {mode:'yituo',apiKey:'sk-test-only-mocked-runtime',model:'mock'});
   const app=await startConnector({paths,defaults:f.defaults,port:0,runtime,installation:{binary:()=>null,state:()=>({detected:true})}});t.after(()=>app.close());
   const api=async(path,body)=>{
     const res=await fetch(`http://127.0.0.1:${app.server.address().port}${path}`,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${app.token}`,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});

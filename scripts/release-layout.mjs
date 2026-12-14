@@ -5,9 +5,9 @@ import { VERSION_PATTERN, versionParts } from '../version.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const formats = {
-  mac: { prefix: 'Codex-Pocket-Connector-', suffix: '.app', directory: true },
-  windows: { prefix: 'Codex-Pocket-Connector-', suffix: '-Windows.zip' },
-  android: { prefix: 'Codex-Pocket-', suffix: '.apk' },
+  mac: { prefix: 'Yituo-AI-', suffix: '.app', directory: true },
+  windows: { prefix: 'Yituo-AI-', suffix: '-Windows-Setup.exe' },
+  android: { prefix: 'Yituo-AI-', suffix: '.apk' },
 };
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function format(platform) {
@@ -24,7 +24,7 @@ export function releaseName(platform, version, variant) {
 export function listPlatformReleases(platform, directory = releaseDirectory(platform)) {
   const entry = format(platform);
   if (!existsSync(directory)) return [];
-  const pattern = new RegExp(`^${escape(entry.prefix)}(${VERSION_PATTERN})${platform==='windows'?'-Windows\\.(zip|exe)':escape(entry.suffix)}$`);
+  const pattern = new RegExp(`^${escape(entry.prefix)}(${VERSION_PATTERN})${platform==='windows'?'-Windows(?:-Setup)?\\.(zip|exe)':escape(entry.suffix)}$`);
   const releases = [];
   for (const candidate of readdirSync(directory, { withFileTypes: true })) {
     const match = candidate.name.match(pattern);

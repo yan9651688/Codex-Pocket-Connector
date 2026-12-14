@@ -13,22 +13,27 @@ function option(name){const index=args.indexOf(name);if(index<0||!args[index+1]|
 async function hash(file){const digest=createHash('sha256');for await(const chunk of createReadStream(file))digest.update(chunk);return digest.digest('hex');}
 let stage;
 try{
-  if(args.length!==4||!args.includes('--key')||!args.includes('--notes'))throw Error('Usage: node scripts/prepare-update.mjs --key PRIVATE_KEY_FILE --notes NOTES_FILE');
+  if(![4,6].includes(args.length)||!args.includes('--key')||!args.includes('--notes'))throw Error('Usage: node scripts/prepare-update.mjs --key PRIVATE_KEY_FILE --notes NOTES_FILE [--platforms android,macos,windows]');
+  const selected=args.includes('--platforms')?args[args.indexOf('--platforms')+1].split(','):['android','macos','windows'];
+  if(!selected.length||selected.some(value=>!['android','macos','windows'].includes(value)))throw Error('Invalid release platforms');
   const key=createPrivateKey(readFileSync(option('--key'))),notes=readFileSync(option('--notes'),'utf8').trim();
   const config=loadUpdateConfig(root);
   if(!config||createPublicKey(key).export({type:'spki',format:'pem'})!==createPublicKey(config.publicKey).export({type:'spki',format:'pem'}))throw Error('Signing key does not match the bundled update public key');
   if(!notes||notes.length>8192)throw Error('Update notes must contain 1–8192 characters');
   const base=resolve(root,'.private/update-candidates');mkdirSync(base,{recursive:true,mode:0o700});
   const output=resolve(base,PRODUCT_VERSION);if(existsSync(output))throw Error('This version already has a candidate; inspect it before preparing another');
-  const sources={android:resolve(root,`releases/android/Codex-Pocket-${PRODUCT_VERSION}.apk`),windows:resolve(root,`releases/windows/Codex-Pocket-Connector-${PRODUCT_VERSION}-Windows.exe`),macos:resolve(root,`releases/mac/Codex-Pocket-Connector-${PRODUCT_VERSION}.app`)};
+  const allSources={android:resolve(root,`releases/android/Yituo-AI-${PRODUCT_VERSION}.apk`),windows:resolve(root,`releases/windows/Yituo-AI-${PRODUCT_VERSION}-Windows.exe`),macos:resolve(root,`releases/mac/Yituo-AI-${PRODUCT_VERSION}.app`)};
+  const sources=Object.fromEntries(selected.map(platform=>[platform,allSources[platform]]));
   for(const [platform,path]of Object.entries(sources))if(!existsSync(path)||(platform==='macos'?!statSync(path).isDirectory():!statSync(path).isFile()))throw Error(`Missing current ${platform} release artifact`);
+  if(sources.macos){
   const bundle=resolve(sources.macos,'Contents/Resources/connector/package.json');
   const packaged=JSON.parse(readFileSync(bundle,'utf8'));if(packaged.pocketVersion!==PRODUCT_VERSION||packaged.pocketBuild!==BUILD_NUMBER)throw Error('Mac package version does not match source');
   const verified=spawnSync('/usr/bin/codesign',['--verify','--deep','--strict',sources.macos],{encoding:'utf8'});if(verified.status!==0)throw Error('Mac package signature verification failed');
+  }
   stage=mkdtempSync(resolve(base,'.preparing-'));
   const packages=resolve(stage,'packages',PRODUCT_VERSION);mkdirSync(packages,{recursive:true});
   const assets=[];
-  for(const platform of ['android','macos','windows']){
+  for(const platform of selected){
     const name=assetName(platform,PRODUCT_VERSION),target=resolve(packages,name);
     if(platform==='macos'){
       const result=spawnSync('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',sources.macos,target],{encoding:'utf8'});

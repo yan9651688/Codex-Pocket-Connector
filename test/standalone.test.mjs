@@ -9,6 +9,41 @@ import { readFileSync } from 'node:fs';
 // Unit fixtures must never discover or subscribe to the user's real desktop.
 const fixtureAdapter = options => new StandaloneAdapter({ ipcPath: '/codex-pocket-tests/no-ipc.sock', runtimeCatalog: false, ...options });
 
+test('resetting default effort uses nullable collaboration settings and preserves the existing mode', async t => {
+  const server = new EventEmitter(); server.close=()=>{};
+  let model='test-model', effort='high', updated;
+  const collaboration={mode:'plan',settings:{model,reasoning_effort:effort,developer_instructions:'preserve existing instructions'}};
+  server.request=async (method,params)=>{
+    if(method==='thread/settings/update') {
+      updated=params;
+      // Mirrors app-server's contract: top-level null is a no-op.
+      if(params.effort!=null)effort=params.effort;
+      if(params.collaborationMode)effort=params.collaborationMode.settings.reasoning_effort;
+      if(params.model)model=params.model;
+      return {};
+    }
+    if(method==='thread/resume')return {thread:{id:'qa'},model,reasoningEffort:effort,collaborationMode:params.collaborationMode??collaboration};
+    if(method==='thread/read')return {thread:{id:'qa',model,reasoningEffort:effort,turns:[],status:{type:'idle'}}};
+    throw Error('unexpected '+method);
+  };
+  const a=fixtureAdapter({server,catalog:false});t.after(()=>a.close());
+  a.ownedThreads.add('qa');a.models=[{id:'test-model',reasoningEfforts:['high']},{id:'other',reasoningEfforts:['low']}];
+  a.states.set('qa',{id:'qa',latestThreadSettings:{model,effort,collaborationMode:collaboration}});
+  const result=await a.updateSettingsLocked({threadId:'qa',model:'other',reasoningEffort:null});
+  assert.equal(result.verified,true);assert.equal(result.settings.reasoningEffort,null);
+  assert.equal(updated.collaborationMode.mode,'plan');assert.equal(updated.collaborationMode.settings.developer_instructions,collaboration.settings.developer_instructions);
+  assert.equal(updated.collaborationMode.settings.model,'other');assert(!Object.hasOwn(updated,'effort'));
+});
+
+test('fresh thread metadata replaces cached model and preserves explicit default effort', async t=>{
+  const server=new EventEmitter();server.close=()=>{};
+  server.request=async()=>({thread:{id:'qa',model:'new-model',reasoningEffort:null,turns:[],status:{type:'idle'}}});
+  const a=fixtureAdapter({server,catalog:false});t.after(()=>a.close());
+  a.states.set('qa',{latestReasoningEffort:'high',latestThreadSettings:{model:'old-model',effort:'high'}});
+  const state=await a.storedState('qa');assert.equal(state.latestThreadSettings.model,'new-model');assert.equal(state.latestThreadSettings.effort,null);
+  assert.equal(state.latestReasoningEffort,null);
+});
+
 test('desktop visible projects override canonical rows, support empty results and retain aliases', async t => {
   const server = new Server();
   server.pages = async () => { throw new Error('must not query canonical projects'); };
@@ -198,6 +233,24 @@ test('unavailable desktop or invalid project is explicitly rejected before creat
   await assert.rejects(a.createThread({ text: 'offline' }), e => e.notSubmitted === true && !e.uncertain);
   await assert.rejects(a.createThread({ text: 'invalid project', projectId: 'missing' }), e => e.notSubmitted === true);
   assert.equal(server.calls.length, 0);
+});
+
+test('isolated Yituo workspaces create and continue conversations without any desktop login or IPC', async t => {
+  const { a, server, messages } = publicCreateFixture(t, { ipcError: Error('desktop must not be required') });
+  a.options.isolated = true; a.ipcAvailable = false;
+  a.options.providerGroup = 'gpt-codex'; a.options.providerModel = 'yituo-model';
+  assert.deepEqual((await a.call('models.list', {})).provider, { group: 'gpt-codex', model: 'yituo-model' });
+  const { threadId } = await a.createThread({ text: 'first', model: 'yituo-model' });
+  await a.sendMessage({ threadId, text: 'second' });
+  assert.equal(server.calls.filter(call => call.method === 'turn/start').length, 2);
+  assert.equal(server.calls.find(call => call.method === 'thread/start').params.model, 'yituo-model');
+  assert.equal(messages.length, 0);
+  a.ownedThreads.delete(threadId); a.threadServers.delete(threadId);
+  const request = server.request.bind(server);
+  server.request = async (method, params) => method === 'thread/resume' ? { thread: { id: threadId } } : request(method, params);
+  await a.sendMessage({ threadId, text: 'after reload' });
+  assert.equal(server.calls.filter(call => call.method === 'turn/start').length, 3);
+  assert.equal((await a.readThread({ threadId })).liveUnavailable, undefined);
 });
 
 test('an ambiguous public start or first turn never creates another thread or sends again', async t => {
@@ -466,10 +519,15 @@ test('idle watchdog survives more than eight active checks and a missing complet
   const options={active:true}, {a,server}=publicCreateFixture(t,options);
   a.options.releaseMaxDelayMs=10;
   await a.createThread({text:'first'});
-  await new Promise(r=>setTimeout(r,150));
+  const until=async predicate=>{
+    const deadline=Date.now()+3000;
+    while(!predicate()&&Date.now()<deadline)await new Promise(r=>setTimeout(r,10));
+    assert(predicate(),'watchdog did not reach the expected state');
+  };
+  await until(()=>server.calls.filter(c=>c.method==='thread/read').length>8);
   assert(a.ownedThreads.has('phone-thread')); assert(server.calls.filter(c=>c.method==='thread/read').length>8);
   options.active=false;
-  await new Promise(r=>setTimeout(r,50));
+  await until(()=>!a.ownedThreads.has('phone-thread'));
   assert(!a.ownedThreads.has('phone-thread'));
 });
 
@@ -529,4 +587,29 @@ test('stored desktop fallback reports loss of live subscription and a later read
     available=true;const live=await a.readThread({threadId:'qa',tailOnly:true});assert.equal(live.live,true);assert.equal(live.messages[0].text,'new reply');
     assert(!server.calls.some(c=>c.method==='thread/resume'));
   }finally{prototype.readThread=original}
+});
+
+test('the phone cannot start or steer with a stale permission display', async t => {
+  for (const active of [false, true]) {
+    const {a, calls} = desktopSendFixture(t, {active});
+    await assert.rejects(a.sendMessage({threadId:'qa',text:'retain this draft',expectedPermissionMode:'read-only'}),
+      e=>e.notSubmitted===true && e.uncertain===false && /电脑权限已变化/.test(e.message));
+    assert(!calls.some(c=>c==='thread-follower-start-turn'||c==='thread-follower-steer-turn'));
+    // Each fixture broadcasts one snapshot without a real desktop stream.
+    const matching = desktopSendFixture(t, {active});
+    await matching.a.sendMessage({threadId:'qa',text:'verified',expectedPermissionMode:'unknown'});
+    assert.equal(matching.calls.filter(c=>c===(active?'thread-follower-steer-turn':'thread-follower-start-turn')).length,1);
+  }
+});
+
+test('a locally resumed conversation checks phone permissions against its own current state', async t => {
+  const {a,server}=publicCreateFixture(t);
+  await a.createThread({text:'first'});
+  const current=(await a.readThread({threadId:'phone-thread'})).thread.settings.permissionMode||'unknown';
+  const stale=current==='read-only'?'auto':'read-only';
+  await assert.rejects(a.sendMessage({threadId:'phone-thread',text:'do not submit',expectedPermissionMode:stale}),
+    e=>e.notSubmitted===true && /电脑权限已变化/.test(e.message));
+  assert.equal(server.calls.filter(call=>call.method==='turn/start').length,1);
+  await a.sendMessage({threadId:'phone-thread',text:'confirmed',expectedPermissionMode:current});
+  assert.equal(server.calls.filter(call=>call.method==='turn/start').length,2);
 });

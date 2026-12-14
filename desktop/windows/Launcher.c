@@ -16,7 +16,7 @@
 static HANDLE job;
 static HWND splash;
 static BOOL cancelled=FALSE;
-static void fail(const wchar_t *message) { MessageBoxW(NULL,message,L"Codex Pocket",MB_OK|MB_ICONERROR); }
+static void fail(const wchar_t *message) { MessageBoxW(NULL,message,L"易拓 AI",MB_OK|MB_ICONERROR); }
 static BOOL file_exists(const wchar_t *p) { DWORD a=GetFileAttributesW(p); return a!=INVALID_FILE_ATTRIBUTES && !(a&FILE_ATTRIBUTE_DIRECTORY); }
 static BOOL join(wchar_t *out, size_t count, const wchar_t *left,const wchar_t *right) {
     int n=swprintf(out,count,L"%ls\\%ls",left,right);return n>=0&&(size_t)n<count;
@@ -31,8 +31,8 @@ static LRESULT CALLBACK splash_proc(HWND window,UINT message,WPARAM w,LPARAM l) 
 }
 static void show_splash(void) {
     WNDCLASSW cls={0};cls.lpfnWndProc=splash_proc;cls.hInstance=GetModuleHandleW(NULL);cls.lpszClassName=L"CodexPocketPreparing";cls.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(1));RegisterClassW(&cls);
-    splash=CreateWindowExW(0,cls.lpszClassName,L"Codex Pocket",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,(GetSystemMetrics(SM_CXSCREEN)-460)/2,(GetSystemMetrics(SM_CYSCREEN)-170)/2,460,170,NULL,NULL,cls.hInstance,NULL);
-    HWND title=CreateWindowW(L"STATIC",L"正在准备 Codex Pocket…",WS_CHILD|WS_VISIBLE|SS_CENTER,20,35,410,30,splash,NULL,cls.hInstance,NULL);
+    splash=CreateWindowExW(0,cls.lpszClassName,L"易拓 AI",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,(GetSystemMetrics(SM_CXSCREEN)-460)/2,(GetSystemMetrics(SM_CYSCREEN)-170)/2,460,170,NULL,NULL,cls.hInstance,NULL);
+    HWND title=CreateWindowW(L"STATIC",L"正在准备易拓 AI…",WS_CHILD|WS_VISIBLE|SS_CENTER,20,35,410,30,splash,NULL,cls.hInstance,NULL);
     HWND note=CreateWindowW(L"STATIC",L"首次打开需要片刻，请稍候。",WS_CHILD|WS_VISIBLE|SS_CENTER,20,78,410,24,splash,NULL,cls.hInstance,NULL);
     HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);SendMessageW(title,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(note,WM_SETFONT,(WPARAM)font,TRUE);ShowWindow(splash,SW_SHOW);UpdateWindow(splash);
 }
@@ -52,7 +52,7 @@ static DWORD run_owned(wchar_t *command, const wchar_t *cwd) {
 static BOOL extract_app(wchar_t *root,size_t count) {
     wchar_t local[MAX_PATH],base[32768],target[32768],stage[32768],marker[32768];
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,local)))return FALSE;
-    if(!join(base,32768,local,L"Programs\\Codex Pocket Connector"))return FALSE;
+    if(!join(base,32768,local,L"Programs\\Yituo AI"))return FALSE;
     if(SHCreateDirectoryExW(NULL,base,NULL)!=ERROR_SUCCESS && GetFileAttributesW(base)==INVALID_FILE_ATTRIBUTES)return FALSE;
     if(!join(target,32768,base,POCKET_VERSION)||!join(marker,32768,target,L".complete"))return FALSE;
     char expected[]=POCKET_PAYLOAD_SHA;
@@ -79,7 +79,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR args,int show) 
     (void)instance;(void)previous;(void)args;(void)show;
     HANDLE mutex=CreateMutexW(NULL,TRUE,L"Local\\CodexPocket-EXE-Launcher");
     if(!mutex)return 1;
-    if(GetLastError()==ERROR_ALREADY_EXISTS){HWND window=FindWindowW(NULL,L"Codex Pocket");if(window){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}else MessageBoxW(NULL,L"Codex Pocket 已经运行，请切回已有窗口。",L"Codex Pocket",MB_OK);CloseHandle(mutex);return 0;}
+    if(GetLastError()==ERROR_ALREADY_EXISTS){HWND window=FindWindowW(NULL,L"易拓 AI");if(window){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}else MessageBoxW(NULL,L"易拓 AI 已经运行，请点击右下角系统托盘图标。",L"易拓 AI",MB_OK);CloseHandle(mutex);return 0;}
     job=CreateJobObjectW(NULL,NULL);JOBOBJECT_EXTENDED_LIMIT_INFORMATION info={0};info.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if(!job||!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&info,sizeof(info))){fail(L"无法建立连接服务的退出保护，请重新打开软件。");if(job)CloseHandle(job);CloseHandle(mutex);return 1;}
     wchar_t root[32768],script[32768];

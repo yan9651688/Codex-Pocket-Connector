@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { DesktopAdapter, FramedSocket, normalizeSnapshot, orderedTurns } from './desktop-adapter.mjs';
+import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeThreadSettings, orderedTurns } from './desktop-adapter.mjs';
 import { AppServerClient } from './app-server-client.mjs';
 import { DesktopOwnerBridge } from './desktop-owner-bridge.mjs';
 import { DesktopRuntime } from './desktop-runtime.mjs';
@@ -15,6 +15,16 @@ const modes = { 'read-only': { permissions: ':read-only', approvalPolicy: 'on-re
 const string = (value, label, length = 100000) => { if (typeof value !== 'string' || !value.trim() || value.length > length) throw new Error(`${label}无效`); return value; };
 const writerConflict = error => /^thread [\w-]+ already has an active writer[.!]?$/i.test(error.message);
 const notSubmitted = error => Object.assign(error, { notSubmitted: true, uncertain: false });
+
+// Compare the mode shown on the phone with the latest desktop snapshot inside
+// the existing per-thread send lock. Never apply a client-provided mode here.
+function checkSendPermission(args, settings) {
+  if (!Object.hasOwn(args, 'expectedPermissionMode')) return;
+  const current = settings?.permissionMode || 'unknown';
+  if (current !== args.expectedPermissionMode) {
+    throw notSubmitted(new Error('电脑权限已变化，消息未发送，请核对后重试'));
+  }
+}
 
 export class StandaloneAdapter extends DesktopAdapter {
   constructor(options = {}) {
@@ -42,11 +52,13 @@ export class StandaloneAdapter extends DesktopAdapter {
     let deadline;
     const initialize = async () => {
       await this.server.connect(); current();
-      const [models] = await Promise.all([this.server.pages('model/list'), this.server.request('thread/list', { limit: 1, useStateDbOnly: true, modelProviders: [] }), this.server.request('project/list', { limit: 1 })]);
+      const [models] = await Promise.all([this.options.providerModels ? Promise.resolve(this.options.providerModels.map(id => ({ model:id, supportedReasoningEfforts:[] }))) : this.server.pages('model/list'), this.server.request('thread/list', { limit: 1, useStateDbOnly: true, modelProviders: [] }), this.server.request('project/list', { limit: 1 })]);
       current();
       this.models = models.filter(model => !model.hidden).map(model => ({ id: model.model, reasoningEfforts: model.supportedReasoningEfforts.map(value => value.reasoningEffort) }));
       if (!this.models.length) throw new Error('Codex 尚未提供可用模型，请先登录并配置模型。');
-      try { await this.ensureDesktopIpc(); } catch { /* Stored history remains available while the desktop is closed. */ }
+      try { await this.ensureDesktopIpc(); } catch (error) {
+        if (this.options.desktopOnly) throw new Error('请打开电脑上的 Codex，再开启手机远控。');
+      }
       current();
       this.ready = true;
       this.startRuntimeMonitor();
@@ -87,6 +99,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     await client.connect?.(); return client;
   }
   async ensureDesktopIpc(timeoutMs = 2500) {
+    if (this.options.isolated) throw new Error('易拓 API 工作空间使用独立会话');
     if (this.ipcAvailable) return;
     if (this.ipcConnecting) return this.ipcConnecting;
     this.ipcConnecting = (async () => {
@@ -274,6 +287,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.owners.set(`${hostId}:${threadId}`, response.handledByClientId); return response.handledByClientId;
   }
   async desktopOwner(threadId, hostId = 'local', { recover = false } = {}) {
+    if (this.options.isolated) return null;
     // Only discovery is retried. A timed-out send may already have reached the
     // owner and must go through the operation receipt path, never a resend.
     for (let attempt = 0; attempt < (recover ? 3 : 1); attempt++) {
@@ -289,6 +303,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     return null;
   }
   ownerUnavailable(threadId) {
+    if (this.options.isolated) return notSubmitted(Object.assign(new Error('这条易拓会话仍由其他运行进程占用，请稍后重试。消息尚未发送。'), { code: 'WORKSPACE_BUSY' }));
     const cause = this.ownerErrors.get(`local:${threadId}`);
     const reason = /timed? ?out|timeout/i.test(cause?.message ?? '') ? '桌面 Codex 响应超时' :
       /ENOENT|ECONNREFUSED|closed|disconnected/i.test(cause?.message ?? '') ? '桌面 Codex 本地连接已断开' : '桌面 Codex 暂未提供这条对话的控制连接';
@@ -337,6 +352,12 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (thread.historyMode === 'paginated') turns = await server.pages('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc' });
     const old = this.states.get(threadId) ?? {};
     const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest: true }, requests: [...this.approvals.values()].filter(r => r.params.threadId === threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
+    // The server's current model metadata takes precedence over an earlier
+    // settings response. Explicit null means the model's default effort.
+    if (Object.hasOwn(thread, 'reasoningEffort')) state.latestReasoningEffort = thread.reasoningEffort;
+    if (state.latestThreadSettings) state.latestThreadSettings = { ...state.latestThreadSettings,
+      ...(thread.model != null ? { model: thread.model } : {}),
+      ...(Object.hasOwn(thread, 'reasoningEffort') ? { effort: thread.reasoningEffort } : {}) };
     this.states.set(threadId, state); return state;
   }
   async readThread(args, options = {}) {
@@ -349,7 +370,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       if (owner) try { return { ...await super.readThread(args, { ...options, ...(args.tailOnly === true ? { loadHistory: false } : {}), owner, liveOnly: true }), live: true }; } catch (error) { if (options.liveOnly) throw error; }
       else if (options.liveOnly) throw this.ownerUnavailable(threadId);
     }
-    return { ...normalizeSnapshot(await this.storedState(threadId)), tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live: this.ownedThreads.has(threadId), ...(!this.ownedThreads.has(threadId) ? { liveUnavailable: '实时记录暂未同步，正在自动重试' } : {}) };
+    return { ...normalizeSnapshot(await this.storedState(threadId)), tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live: this.ownedThreads.has(threadId) || !!this.options.isolated, ...(!this.ownedThreads.has(threadId) && !this.options.isolated ? { liveUnavailable: '实时记录暂未同步，正在自动重试' } : {}) };
   }
   async readServerQueuedMessages(threadId, hostId) {
     if (!this.ready || hostId !== 'local' || this.serverQueueUnsupported) return null;
@@ -383,7 +404,7 @@ export class StandaloneAdapter extends DesktopAdapter {
   async resume(threadId) {
     if (this.ownedThreads.has(threadId)) return;
     const state = await this.storedState(threadId);
-    if (state.status?.type === 'active' || (state.status?.type !== 'idle' && state.turns.some(t => t.status === 'inProgress'))) throw Object.assign(notSubmitted(new Error('这条对话正在电脑运行，桌面连接尚未恢复。请保持 Codex 打开后重试，消息尚未发送。')), { desktopOwned: true });
+    if (!this.options.isolated && (state.status?.type === 'active' || (state.status?.type !== 'idle' && state.turns.some(t => t.status === 'inProgress')))) throw Object.assign(notSubmitted(new Error('这条对话正在电脑运行，桌面连接尚未恢复。请保持 Codex 打开后重试，消息尚未发送。')), { desktopOwned: true });
     const server = await this.createThreadServer(); let result;
     try { result = await server.request('thread/resume', { threadId, excludeTurns: true }); }
     catch (error) { if (server !== this.server) server.close(); throw error; }
@@ -416,6 +437,9 @@ export class StandaloneAdapter extends DesktopAdapter {
     const inputText=attachmentText(text,args.files);
     const input = [...(inputText ? [{ type: 'text', text:inputText, text_elements: [] }] : []), ...(args.imagePaths ?? []).map(path => ({ type: 'localImage', path }))];
     let owner = !this.ownedThreads.has(threadId) ? await this.desktopOwner(threadId) : null;
+    // An unopened desktop chat has no window owner. Resume that exact stored
+    // thread in the same Codex home; the owner bridge lets a desktop window
+    // follow it later. A live desktop writer is always routed through IPC.
     if (!owner) {
       try { await this.resume(threadId); }
       catch (error) {
@@ -437,6 +461,7 @@ export class StandaloneAdapter extends DesktopAdapter {
         }
         snapshot = await super.readThread({ threadId }, { owner, liveOnly: true, loadHistory: false });
         if (snapshot.source !== 'desktop-live') throw new Error('桌面实时连接尚未恢复，消息尚未发送，请稍后重试。');
+        checkSendPermission(args, snapshot.thread.settings);
       } catch (error) { throw notSubmitted(error); }
       const clientUserMessageId = args.clientUserMessageId ?? randomUUID();
       let method, params;
@@ -457,11 +482,13 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     let state;
     try { state = await this.storedState(threadId); } catch (error) { throw notSubmitted(error); }
+    if (Object.hasOwn(args, 'expectedPermissionMode')) checkSendPermission(args, normalizeThreadSettings(state));
     const active = state.status?.type === 'idle' ? null : state.turns.findLast(t => t.status === 'inProgress');
     const server = this.serverFor(threadId);
     return active ? server.request('turn/steer', { threadId, expectedTurnId: active.id, input, ...(args.clientUserMessageId ? { clientUserMessageId: args.clientUserMessageId } : {}) }) : server.request('turn/start', { threadId, input, ...(args.clientUserMessageId ? { clientUserMessageId: args.clientUserMessageId } : {}), ...(args.model ? { model: args.model } : {}), ...(args.thinking ? { effort: args.thinking } : {}) });
   }
   async createThread(args) {
+    if (this.options.desktopOnly) throw notSubmitted(new Error('请先在电脑 Codex 中新建对话，再从手机继续。'));
     let text, title, cwd, project;
     try {
       text = (args.imagePaths?.length || args.files?.length) && !(args.text ?? args.prompt)?.trim() ? '' : string(args.text ?? args.prompt, '消息');
@@ -470,8 +497,10 @@ export class StandaloneAdapter extends DesktopAdapter {
         project = (await this.listProjects()).projects.find(p => p.projectId === args.projectId);
         if (!project?.path) throw new Error('项目不存在，请刷新后重试。');
       }
-      try { await this.ensureDesktopIpc(this.timeoutMs); }
-      catch { throw new Error('请先打开并登录电脑上的 Codex，再从手机新建对话。'); }
+      if (!this.options.isolated) {
+        try { await this.ensureDesktopIpc(this.timeoutMs); }
+        catch { throw new Error('请先打开并登录电脑上的 Codex，再从手机新建对话。'); }
+      }
       // The desktop recognizes dated Documents/Codex workspaces as independent
       // chats. The old undated Pocket folder was mistaken for an unknown project.
       cwd = project?.path ?? path.join(this.options.projectlessDirectory ?? path.join(os.homedir(), 'Documents', 'Codex'), new Date().toISOString().slice(0, 10), `pocket-${randomUUID()}`);
@@ -515,6 +544,15 @@ export class StandaloneAdapter extends DesktopAdapter {
       const model = this.models.find(m => m.id === (args.model ?? this.states.get(args.threadId)?.latestThreadSettings?.model));
       if (args.reasoningEffort !== null && !model?.reasoningEfforts.includes(args.reasoningEffort)) throw new Error('思考强度不可用');
       settings.effort = args.reasoningEffort;
+      if (args.reasoningEffort === null) {
+        // A null top-level effort is treated as "no change" by app-server.
+        // Its collaboration settings carry an explicit nullable effort.
+        const collaboration = this.states.get(args.threadId)?.latestThreadSettings?.collaborationMode;
+        if (!collaboration?.settings) throw notSubmitted(new Error('当前 Codex 无法重置默认推理强度，请选择明确的推理强度。'));
+        settings.collaborationMode = { ...collaboration, settings: { ...collaboration.settings,
+          model: args.model ?? collaboration.settings.model, reasoning_effort: null } };
+        delete settings.effort;
+      }
     }
     if (args.permissionMode) { if (!Object.hasOwn(modes, args.permissionMode)) throw new Error('权限模式无效'); Object.assign(settings, modes[args.permissionMode]); }
     if (!Object.keys(settings).length) throw new Error('没有要修改的设置');
@@ -619,7 +657,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     switch (action) {
       case 'threads.list': return this.listThreads(args);
       case 'projects.list': return this.listProjects();
-      case 'models.list': return { models: this.models, source: 'codex-app-server' };
+      case 'models.list': return { models: this.models, source: 'codex-app-server', ...(this.options.isolated ? { provider: { group: this.options.providerGroup || '', model: this.options.providerModel || '' } } : {}) };
       case 'thread.read': return this.readThread(args);
       case 'thread.rename': return this.renameThread(args);
       case 'review.start': return this.startReview(args);

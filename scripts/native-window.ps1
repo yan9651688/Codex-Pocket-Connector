@@ -1,12 +1,15 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 $pocketRoot = Split-Path -Parent $PSScriptRoot
 $pocketBackend = $null
 $pocketMutex = $null
+$pocketTray = $null
+$script:pocketExit = $false
+$script:pocketTrayHintShown = $false
 try {
     . (Join-Path $PSScriptRoot 'find-codex-node.ps1')
-    if (-not $env:POCKET_STATE_DIR) { $env:POCKET_STATE_DIR = Join-Path $env:LOCALAPPDATA 'Codex Pocket' }
+    if (-not $env:POCKET_STATE_DIR) { $env:POCKET_STATE_DIR = Join-Path $env:LOCALAPPDATA 'Yituo AI' }
     [IO.Directory]::CreateDirectory($env:POCKET_STATE_DIR) | Out-Null
     # POSIX modes do not restrict Windows files. Keep saved account and pairing
     # credentials private to the current user and SYSTEM before starting Node.
@@ -35,7 +38,7 @@ try {
     }
     $pocketCreated = $false
     $pocketMutex = New-Object Threading.Mutex($true, 'Local\CodexPocket-Native-Window', [ref]$pocketCreated)
-    if (-not $pocketCreated) { [Windows.MessageBox]::Show('Codex Pocket 已经打开，请切回已有窗口。','Codex Pocket') | Out-Null; return }
+    if (-not $pocketCreated) { [Windows.MessageBox]::Show('易拓 AI 已经打开，请点击右下角系统托盘图标。','易拓 AI') | Out-Null; return }
     $pocketSdk = Join-Path $pocketRoot 'native\webview2'
     $pocketLoader = Join-Path $pocketSdk $(if ([Environment]::Is64BitProcess) {'win-x64'} else {'win-x86'})
     $env:PATH = $pocketLoader + ';' + $env:PATH
@@ -58,10 +61,33 @@ try {
     $pocketOutput = $pocketBackend.StandardOutput.ReadToEndAsync()
     $pocketError = $pocketBackend.StandardError.ReadToEndAsync()
     $pocketWindow = New-Object Windows.Window
-    $pocketWindow.Title = 'Codex Pocket'
+    $pocketWindow.Title = '易拓 AI'
     $pocketWindow.Width = 1100; $pocketWindow.Height = 820
     $pocketWindow.MinWidth = 740; $pocketWindow.MinHeight = 640
     $pocketWindow.WindowStartupLocation = 'CenterScreen'
+    $pocketIconPath = Join-Path $pocketRoot 'Pocket.ico'
+    $pocketWindow.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$pocketIconPath)
+    $pocketTray = New-Object Windows.Forms.NotifyIcon
+    $pocketTray.Icon = New-Object Drawing.Icon($pocketIconPath)
+    $pocketTray.Text = '易拓 AI · 手机远控'
+    $pocketTray.ContextMenuStrip = New-Object Windows.Forms.ContextMenuStrip
+    $pocketShow = $pocketTray.ContextMenuStrip.Items.Add('打开易拓 AI')
+    $pocketQuit = $pocketTray.ContextMenuStrip.Items.Add('退出并停止远控')
+    $pocketShow.Add_Click({ $pocketWindow.Show(); $pocketWindow.WindowState = 'Normal'; $pocketWindow.Activate() | Out-Null })
+    $pocketTray.Add_DoubleClick({ $pocketWindow.Show(); $pocketWindow.WindowState = 'Normal'; $pocketWindow.Activate() | Out-Null })
+    $pocketQuit.Add_Click({ $script:pocketExit = $true; $pocketWindow.Close() })
+    $pocketTray.Visible = $true
+    $pocketWindow.Add_Closing({
+        param($sender, $eventArgs)
+        if (-not $script:pocketExit) {
+            $eventArgs.Cancel = $true
+            $pocketWindow.Hide()
+            if (-not $script:pocketTrayHintShown) {
+                $pocketTray.ShowBalloonTip(4000, '易拓 AI 仍在运行', '手机连接保持开启。双击托盘图标打开窗口；右键可退出并停止远控。', [Windows.Forms.ToolTipIcon]::Info)
+                $script:pocketTrayHintShown = $true
+            }
+        }
+    })
     $pocketWeb = New-Object Microsoft.Web.WebView2.Wpf.WebView2
     $pocketCreation = New-Object Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties
     $pocketCreation.UserDataFolder = Join-Path $env:POCKET_STATE_DIR 'WebView2'
@@ -75,8 +101,8 @@ try {
         if ($script:pocketLoaded) { return }
         if ($pocketBackend.HasExited) {
             $pocketTimer.Stop()
-            [Windows.MessageBox]::Show('连接服务启动失败。请确认 Codex 已安装并登录，再重新打开软件。','Codex Pocket') | Out-Null
-            $pocketWindow.Close(); return
+            [Windows.MessageBox]::Show('连接服务启动失败。请确认 Codex 已安装并配置，再重新打开软件。','易拓 AI') | Out-Null
+            $script:pocketExit = $true; $pocketWindow.Close(); return
         }
         if (Test-Path -LiteralPath $pocketDescriptor -PathType Leaf) {
             $result = [IO.File]::ReadAllText($pocketDescriptor) | ConvertFrom-Json
@@ -90,15 +116,15 @@ try {
             Remove-Item -LiteralPath $pocketDescriptor
         } elseif (([DateTime]::UtcNow - $script:pocketStartedAt).TotalSeconds -gt 20) {
             $pocketTimer.Stop()
-            [Windows.MessageBox]::Show('启动超时，请确认本机 Codex 已正确安装。','Codex Pocket') | Out-Null
-            $pocketWindow.Close()
+            [Windows.MessageBox]::Show('启动超时，请确认本机 Codex 已正确安装。','易拓 AI') | Out-Null
+            $script:pocketExit = $true; $pocketWindow.Close()
         }
     })
     $pocketWeb.Add_CoreWebView2InitializationCompleted({
         param($sender,$eventArgs)
         if (-not $eventArgs.IsSuccess) {
-            [Windows.MessageBox]::Show('无法启动应用窗口。请安装 Microsoft Edge WebView2 Runtime 后重试。','Codex Pocket') | Out-Null
-            $pocketWindow.Close(); return
+            [Windows.MessageBox]::Show('无法启动应用窗口。请安装 Microsoft Edge WebView2 Runtime 后重试。','易拓 AI') | Out-Null
+            $script:pocketExit = $true; $pocketWindow.Close(); return
         }
         $pocketWeb.CoreWebView2.Settings.AreDevToolsEnabled = $false
         $pocketWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = $false
@@ -110,11 +136,17 @@ try {
         $pocketWeb.CoreWebView2.Add_NewWindowRequested({ param($sender,$eventArgs) $eventArgs.Handled = $true })
     })
     $pocketTimer.Start()
-    $pocketWindow.ShowDialog() | Out-Null
+    # A modal ShowDialog returns when hidden. Keep an application message loop
+    # running so closing to the tray does not stop the connector backend.
+    $pocketApplication = New-Object Windows.Application
+    $pocketApplication.ShutdownMode = 'OnLastWindowClose'
+    $pocketApplication.Add_SessionEnding({ $script:pocketExit = $true })
+    $pocketApplication.Run($pocketWindow) | Out-Null
     $pocketTimer.Stop()
 } catch {
-    [Windows.MessageBox]::Show(('无法启动 Codex Pocket：' + $_.Exception.Message + "`n请先安装并登录 Codex；窗口需要 Microsoft Edge WebView2 Runtime。"),'Codex Pocket') | Out-Null
+    [Windows.MessageBox]::Show(('无法启动易拓 AI：' + $_.Exception.Message + "`n请先安装并配置 Codex；窗口需要 Microsoft Edge WebView2 Runtime。"),'易拓 AI') | Out-Null
 } finally {
+    if ($pocketTray) { $pocketTray.Visible = $false; $pocketTray.Icon.Dispose(); $pocketTray.ContextMenuStrip.Dispose(); $pocketTray.Dispose() }
     if ($pocketBackend -and -not $pocketBackend.HasExited) {
         # Let Node close its TLS listener, WebSocket, databases and Codex child.
         # The EXE's kill-on-close Job Object covers forced termination as well.
